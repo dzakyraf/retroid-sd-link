@@ -11,6 +11,7 @@
 # EACCES without it.  SELinux must be Permissive (the Retroid default).
 #
 #   link.sh add <relpath> [mb] migrate /sdcard/<relpath> to SD and bind it (mb = minimum image size)
+#   link.sh add private/<pkg>  same for an app's private data (/data/user/0/<pkg>), ext4 image on the SD
 #   link.sh remove <relpath>   unbind (data stays on SD; use restore to pull back)
 #   link.sh restore <relpath>  unbind and copy the data back to internal storage
 #   link.sh apply              re-bind every configured link (run at boot)
@@ -25,6 +26,8 @@ CONF="$BASE/links.conf"
 INT_ROOT=/data/media/0
 LINKDIR=retroidLink
 IMGDIR=rl                              # short name: toybox losetup has a 64-byte path limit
+PRIVDIR=p                              # images for private/<pkg> links (shorter still, same limit)
+SELF_PKG=dev.retroidlink               # never offload the manager app's own private data
 IMG_MNT=/data/local/tmp/rl
 
 log() { echo "[link] $*"; }
@@ -48,12 +51,17 @@ is_bound() { mountpoint -q "$1"; }
 
 needs_image() {
   case "$1" in
-    Android/data/*|Android/obb/*) return 0 ;;
+    Android/data/*|Android/obb/*|private/*) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-pkg_from_rel() { echo "$1" | sed 's|^Android/[^/]*/||; s|/.*||'; }
+is_private() { case "$1" in private/*) return 0 ;; *) return 1 ;; esac; }
+
+pkg_from_rel() { echo "$1" | sed 's|^Android/[^/]*/||; s|^private/||; s|/.*||'; }
+
+# Where the folder lives on internal storage.
+int_path() { if is_private "$1"; then echo "/data/user/0/$(pkg_from_rel "$1")"; else echo "$INT_ROOT/$1"; fi; }
 
 bind_one() {
   mkdir -p "$1" "$2" || return 1
@@ -73,11 +81,15 @@ conf_del() { [ -f "$CONF" ] && { grep -v "^$1|" "$CONF" > "$CONF.tmp"; mv "$CONF
 # --- ext4 image helpers ---
 
 img_path() {
-  sd=$1; pkg=$2
-  echo "$sd/$IMGDIR/$pkg.img"
+  sd=$1; pkg=$(pkg_from_rel "$2")
+  if is_private "$2"; then echo "$sd/$PRIVDIR/$pkg.img"; else echo "$sd/$IMGDIR/$pkg.img"; fi
 }
 
-img_mount_dir() { echo "$IMG_MNT/$1"; }
+# Mount point of the image; private links get their own so they never collide with data/obb of the same app.
+img_mount_dir() {
+  pkg=$(pkg_from_rel "$1")
+  if is_private "$1"; then echo "$IMG_MNT/priv.$pkg"; else echo "$IMG_MNT/$pkg"; fi
+}
 
 img_loop_dev() {
   losetup -j "$1" 2>/dev/null | head -1 | cut -d: -f1
@@ -90,7 +102,9 @@ img_ensure_mounted() {
   e2fsck -p "$img" >/dev/null 2>&1 || true
   loop=$(img_loop_dev "$img")
   if [ -z "$loop" ]; then
-    loop=$(losetup -f --show "$img") || die "losetup failed for $img"
+    # toybox losetup errors on a 64-byte path ("> 64 bytes") but still attaches the loop device; use that one
+    loop=$(losetup -f --show "$img" 2>/dev/null) || loop=$(img_loop_dev "$img")
+    [ -n "$loop" ] || die "losetup failed for $img"
   fi
   mount -t ext4 "$loop" "$mnt" || die "mount ext4 failed for $img"
   restorecon -R "$mnt" 2>/dev/null || true
@@ -133,10 +147,15 @@ ensure_app_dir() {
 cmd_add() {
   rel=${1#/}; [ -n "$rel" ] || die "usage: add <relpath under /sdcard>"
   sd=$(sd_root) || die "no SD card mounted under /mnt/media_rw"
-  INT="$INT_ROOT/$rel"
+  INT=$(int_path "$rel")
   min_mb=${2:-0}
   case "$min_mb" in ''|*[!0-9]*) min_mb=0 ;; esac
-  if [ ! -d "$INT" ]; then
+  if is_private "$rel"; then
+    pkg=$(pkg_from_rel "$rel")
+    [ "$pkg" != "$SELF_PKG" ] || die "refusing to offload this manager app's own data"
+    pm list packages -s 2>/dev/null | grep -qx "package:$pkg" && die "$pkg is a system app: its private data must stay on internal storage"
+    [ -d "$INT" ] || die "$pkg has no private data folder (is it installed?)"
+  elif [ ! -d "$INT" ]; then
     needs_image "$rel" && ensure_app_dir "$rel" || die "$INT does not exist"
   fi
 
@@ -171,9 +190,9 @@ cmd_add_plain() {
 cmd_add_image() {
   rel=$1; sd=$2; min_mb=${3:-0}
   pkg=$(pkg_from_rel "$rel")
-  INT="$INT_ROOT/$rel"
-  img=$(img_path "$sd" "$pkg")
-  mnt=$(img_mount_dir "$pkg")
+  INT=$(int_path "$rel")
+  img=$(img_path "$sd" "$rel")
+  mnt=$(img_mount_dir "$rel")
 
   is_bound "$INT" && die "$INT is already a link"
 
@@ -205,6 +224,7 @@ cmd_add_image() {
     src=$(tree_sig "$INT"); dst=$(tree_sig "$mnt/$pkg")
     [ "$src" = "$dst" ] || die "verify mismatch (int=$src img=$dst) - nothing deleted"
     log "verified ($src); clearing internal copy"
+    am force-stop "$pkg" 2>/dev/null || true   # the copy can take minutes; make sure the app did not restart
     # Preserve the directory itself as a mountpoint (keep owner/mode)
     owner=$(stat -c '%u:%g' "$INT")
     mode=$(stat -c '%a' "$INT")
@@ -216,25 +236,25 @@ cmd_add_image() {
     # Set ownership to match the internal dir
     owner=$(stat -c '%u:%g' "$INT")
     chown "$owner" "$mnt/$pkg" 2>/dev/null
-    chmod 2770 "$mnt/$pkg" 2>/dev/null
+    chmod "$(stat -c '%a' "$INT")" "$mnt/$pkg" 2>/dev/null
   fi
 
   restorecon -R "$mnt/$pkg" 2>/dev/null || true
   bind_one "$INT" "$mnt/$pkg" || die "bind failed"
+  is_private "$rel" && restorecon -R "$INT" 2>/dev/null   # app data needs the app's own SELinux categories
   conf_add "$rel" "$INT" "$img"
-  log "done: /sdcard/$rel now lives on ext4 image on SD card ($img)"
+  log "done: $rel now lives on an ext4 image on the SD card ($img)"
 }
 
 cmd_remove() {
-  rel=${1#/}; INT="$INT_ROOT/$rel"
+  rel=${1#/}; INT=$(int_path "$rel")
   if is_bound "$INT"; then
     umount "$INT" && log "unbound $INT" || die "umount failed"
   fi
   if needs_image "$rel" && [ -f "$CONF" ]; then
     img=$(grep "^$rel|" "$CONF" | cut -d'|' -f3)
     if [ -n "$img" ]; then
-      pkg=$(pkg_from_rel "$rel")
-      mnt=$(img_mount_dir "$pkg")
+      mnt=$(img_mount_dir "$rel")
       img_unmount "$img" "$mnt" 2>/dev/null
     fi
   fi
@@ -244,7 +264,6 @@ cmd_remove() {
 
 cmd_restore() {
   rel=${1#/}; sd=$(sd_root) || die "no SD card"
-  INT="$INT_ROOT/$rel"
 
   if needs_image "$rel"; then
     cmd_restore_image "$rel" "$sd"
@@ -272,14 +291,14 @@ cmd_restore_plain() {
 cmd_restore_image() {
   rel=$1; sd=$2
   pkg=$(pkg_from_rel "$rel")
-  INT="$INT_ROOT/$rel"
+  INT=$(int_path "$rel")
   img_line=$([ -f "$CONF" ] && grep "^$rel|" "$CONF" || true)
   img=$(echo "$img_line" | cut -d'|' -f3)
 
   is_bound "$INT" && umount "$INT"
 
   if [ -n "$img" ] && [ -f "$img" ]; then
-    mnt=$(img_mount_dir "$pkg")
+    mnt=$(img_mount_dir "$rel")
     img_ensure_mounted "$img" "$mnt"
     if [ -d "$mnt/$pkg" ]; then
       am force-stop "$pkg" 2>/dev/null || true
@@ -307,17 +326,17 @@ cmd_apply() {
         pkg=$(pkg_from_rel "$rel")
         img="$SD_OR_IMG"
         # Re-resolve SD root in case volume id changed
-        new_sd="$sd/$IMGDIR/$pkg.img"
+        new_sd=$(img_path "$sd" "$rel")
         [ -f "$new_sd" ] && img="$new_sd"
         if [ ! -f "$img" ]; then
           log "skip $rel: image missing ($img)"; continue
         fi
-        mnt=$(img_mount_dir "$pkg")
+        mnt=$(img_mount_dir "$rel")
         img_ensure_mounted "$img" "$mnt" || { log "skip $rel: mount failed"; continue; }
         if [ ! -d "$mnt/$pkg" ]; then
           log "skip $rel: pkg dir missing in image"; continue
         fi
-        bind_one "$INT" "$mnt/$pkg"
+        bind_one "$INT" "$mnt/$pkg" && is_private "$rel" && restorecon -R "$INT" 2>/dev/null
         ;;
       *)
         SD="$sd/$LINKDIR/$rel"
@@ -395,6 +414,14 @@ cmd_sizes() {
     if is_bound "$d"; then l=1; else l=0; fi
     echo "SIZE|${d#$INT_ROOT/}|$(du -sk "$d" 2>/dev/null | cut -f1)|$l"
   done
+  # App-private data of user-installed apps only (never system apps or this manager).
+  pm list packages -3 2>/dev/null | sed 's/^package://' | while read -r pkg; do
+    [ "$pkg" = "$SELF_PKG" ] && continue
+    d=/data/user/0/$pkg
+    [ -d "$d" ] || continue
+    if is_bound "$d"; then l=1; else l=0; fi
+    echo "SIZE|private/$pkg|$(du -sk "$d" 2>/dev/null | cut -f1)|$l"
+  done
 }
 
 # Check every configured link: bound, backing store present, and a write probe lands in the
@@ -406,7 +433,7 @@ cmd_verify() {
   while IFS='|' read -r rel INT SD_OR_IMG; do
     [ -n "$rel" ] || continue
     case "$SD_OR_IMG" in
-      *.img) pkg=$(pkg_from_rel "$rel"); back="$(img_mount_dir "$pkg")/$pkg"; [ -f "$SD_OR_IMG" ] || { echo "FAIL $rel: image missing"; bad=$((bad+1)); continue; } ;;
+      *.img) pkg=$(pkg_from_rel "$rel"); back="$(img_mount_dir "$rel")/$pkg"; [ -f "$SD_OR_IMG" ] || { echo "FAIL $rel: image missing"; bad=$((bad+1)); continue; } ;;
       *) back="$sd/$LINKDIR/$rel" ;;
     esac
     is_bound "$INT" || { echo "FAIL $rel: not mounted (tap entrypoint.sh or run Re-apply)"; bad=$((bad+1)); continue; }

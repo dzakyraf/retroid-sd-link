@@ -164,6 +164,56 @@ interfaces it uses.
   current boot; a 15-minute persisted job (and opening the app) clears it once they match. Tested on the emulator
   with `adb root` + `am broadcast`; not on the RP6.
 
+### App-private data mode (`private/<pkg>`)
+
+`link.sh add private/<pkg>` moves `/data/user/0/<pkg>` into an ext4 image at `<SD>/p/<pkg>.img` (the `p`
+folder keeps the path under losetup's 64-byte limit) and binds it back. The image is mounted at
+`/data/local/tmp/rl/priv.<pkg>`, so it never collides with the `Android/data` or `obb` image of the same app.
+After the bind it runs `restorecon -R` on the app dir so it keeps the app's own SELinux categories.
+
+- Refused: this manager app, system apps (`pm list packages -s`) and packages that aren't installed.
+- `sizes` lists private data for user-installed apps (`pm list packages -3`) as `SIZE|private/<pkg>|kb|linked`.
+- Verified on a Retroid Pocket 6 with Megabonk: add, verify, the app wrote its save into the image,
+  simulated reboot (unmount everything, then `apply`), and `restore`. The app process sees the mount at both
+  `/data/user/0/<pkg>` and `/data/data/<pkg>` with no restart needed.
+- Not verified: a real reboot, multi-GB data, GameNative's Wine workload, or apps that start before `apply`
+  (they would see an empty folder, and `apply` skips a non-empty folder rather than overwrite it).
+- Why the installed APK can't be moved: `/data/app` is read by the package manager at boot, before the
+  root script can run, so a late mount would leave the package looking missing.
+
+### App layout
+
+Tabs: **Home** (next step, storage meters, goals), **Games** (user apps by internal use, one choice dialog per
+game: move whole game via `pm move-package`, or move only its `Android/data|obb` through `link.sh`),
+**Install** (APK list, then a storage choice), **SD card** (two ways to use the card; partitioning), **More**
+(the original Moved data / Pick a folder / Setup help pages). Wording avoids terms like mount, link and
+partition on the first screens on purpose.
+
+### Apps on the SD card (adoptable storage)
+
+The Games, Install and SD card tabs drive `device_files/storage.sh` through the same runner. It uses Android's own adoptable
+storage instead of link images: `sm partition <disk> mixed <public%>` splits the card into a normal exfat part
+(ratio is the public share, 10-90) and an encrypted private part Android mounts at `/mnt/expand/<uuid>`.
+Installed apps move with `pm move-package <pkg> <uuid|internal>`; APKs install with
+`pm install -r --force-uuid <uuid>` (`install-multiple` for several files).
+
+- Unlike links, nothing needs re-applying after a reboot: Android mounts the private volume itself.
+- Partitioning erases the card, and `storage.sh` refuses while any app still lives on the private volume.
+- The private part is encrypted and bound to this device; pulling the card breaks the apps on it.
+- Verified on a Retroid Pocket 6 (Android 13): partition, `move-package` both ways, and a 5.2 GB game
+  (about 12 minutes at SD speed) that then launched. Some apps refuse (`-6`, "Move only supported for modern
+  cluster style installs"); the script reports that and nothing changes.
+- The installer lists single `.apk` files from Download, Downloads and the storage roots; bundles (`.xapk`,
+  `.apks`) are not handled. An already-installed app is updated in place, on the storage it already uses.
+- Partitioning unmounts `/sdcard`, and Android kills every process with files open there, **including the runner**.
+  The app therefore never sees an exit marker: it uses a short timeout, tells the user the helper stopped, and the
+  split is confirmed once the runner is started again (verified: both volumes mount and the SD card tab shows them).
+- Reformatting a card that held an adopted volume needed a reboot: the old `private:` dm-crypt device stayed
+  mapped (held open) so the kernel kept the stale partition table and `sm partition ... public` hung.
+- APKs must be streamed into the installer (`pm install-create` / `install-write ... - < file` / `install-commit`).
+  `pm install /sdcard/...` fails because system_server cannot read the fuse path (avc denial). Verified: Link2SD-Plus
+  installed from Download straight onto the private volume (`/mnt/expand/<uuid>/app/...`) via the Install tab.
+
 ### Running links at boot (one tap, no true persistence)
 
 On this firmware the "Run script as Root" screen is a **non-exported** Activity with **no boot

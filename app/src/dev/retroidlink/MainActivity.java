@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.Drawable;
@@ -13,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.StatFs;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -44,23 +46,32 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     private static final String LINK = "sh /sdcard/retroidRootRunner/link.sh ";
     private static final Pattern LIST_LINE = Pattern.compile("^(.+?)  \\[(ext4-image|plain)\\]  \\[(MOUNTED|not mounted)\\]$");
-    private static final int LINKS = 0, OFFLOAD = 1, GUIDE = 2;
+    private static final String STORE = "sh /sdcard/retroidRootRunner/storage.sh ";
+    private static final int HOME = 0, GAMES = 1, INSTALL = 2, SDCARD = 3, MORE = 4;   // main tabs
+    private static final int LINKS = 0, OFFLOAD = 1, GUIDE = 2;                       // pages inside More
 
     private final ExecutorService ex = Executors.newSingleThreadExecutor();
     private final Map<String, String> env = new HashMap<>();
     private final List<String[]> links = new ArrayList<>();   // rel, mode, state
     private List<String[]> offloadRows;                        // null = not scanned yet
+    private List<String[]> privateRows = new ArrayList<>();    // unlinked app-private data (private/<pkg>)
     private final Set<String> existing = new HashSet<>();      // every Android/{data,obb}/<pkg> dir that exists
+    private final List<String[]> vols = new ArrayList<>();      // kind, uuid, state, size_kb, free_kb
+    private final List<String[]> disks = new ArrayList<>();     // id, size_kb (SD cards that can be split)
+    private List<String[]> appRows;                             // pkg, location (internal|uuid), kb, fixed ("" or "fixed" = cannot be moved); null = not scanned
+    private List<File> apkFiles;                                // null = not scanned
+    private final Map<String, PackageInfo> apkInfo = new HashMap<>();
     private String browse;                                     // folder picker: null = closed, "" = /sdcard
     private volatile boolean busy;
     private boolean runnerOn;
-    private int tab = LINKS;
+    private int tab = HOME;
+    private int moreSub = LINKS;
 
     private Ui ui;
     private LinearLayout content, consoleCard;
     private TextView consoleTitle, console;
     private ProgressBar progress;
-    private final View[] navs = new View[3];
+    private final View[] navs = new View[5];
 
     @Override
     protected void onCreate(Bundle b) {
@@ -115,7 +126,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (tab == OFFLOAD && browse != null) {
+        if (tab == MORE && moreSub == OFFLOAD && browse != null) {
             browse = browse.contains("/") ? browse.substring(0, browse.lastIndexOf('/')) : browse.isEmpty() ? null : "";
             render();
         } else {
@@ -139,9 +150,9 @@ public class MainActivity extends Activity {
         rail.setBackgroundColor(Ui.SURFACE);
         rail.setPadding(0, ui.dp(16), 0, ui.dp(16));
 
-        int[] icons = {R.drawable.ic_link, R.drawable.ic_sd, R.drawable.ic_guide};
-        String[] names = {"Links", "Offload", "Guide"};
-        for (int i = 0; i < 3; i++) {
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_apps, R.drawable.ic_download, R.drawable.ic_sd, R.drawable.ic_guide};
+        String[] names = {"Home", "Games", "Install", "SD card", "More"};
+        for (int i = 0; i < 5; i++) {
             final int t = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
@@ -151,15 +162,15 @@ public class MainActivity extends Activity {
             item.setTag(new Object[]{ui.icon(icons[i], Ui.DIM, 22), ui.text(names[i], 11, Ui.DIM, true)});
             item.addView((View) ((Object[]) item.getTag())[0]);
             item.addView(Ui.margin((View) ((Object[]) item.getTag())[1], 0, ui.dp(3), 0, 0));
-            item.setOnClickListener(v -> { tab = t; if (t != OFFLOAD) browse = null; if (!busy) consoleCard.setVisibility(View.GONE); render(); });
+            item.setOnClickListener(v -> { tab = t; browse = null; if (!busy) consoleCard.setVisibility(View.GONE); render(); });
             navs[i] = item;
-            rail.addView(Ui.margin(item, 0, 0, 0, ui.dp(8)), Ui.lp(ui.dp(68), ui.dp(60)));
+            rail.addView(Ui.margin(item, 0, 0, 0, ui.dp(4)), Ui.lp(ui.dp(68), ui.dp(58)));
         }
         return rail;
     }
 
     private void styleNav() {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 5; i++) {
             boolean sel = i == tab;
             Object[] parts = (Object[]) navs[i].getTag();
             ((android.widget.ImageView) parts[0]).setColorFilter(sel ? Ui.ACCENT : Ui.DIM);
@@ -173,10 +184,10 @@ public class MainActivity extends Activity {
     private void refresh() { refresh(false); }
 
     private void refresh(boolean rescan) {
-        if (rescan) offloadRows = null;
+        if (rescan) { offloadRows = null; appRows = null; }
         if (!Environment.isExternalStorageManager()) {
             runnerOn = false;
-            tab = GUIDE;
+            tab = HOME;
             render();
             return;
         }
@@ -186,7 +197,14 @@ public class MainActivity extends Activity {
             runnerOn = ping.code == 0 && ping.out.contains("pong");
             env.clear();
             links.clear();
+            vols.clear();
+            disks.clear();
             if (runnerOn) {
+                for (String l : Bridge.run(STORE + "volumes", 20, null).out.split("\n")) {
+                    String[] p = l.trim().split("\\|");
+                    if (p.length == 6 && p[0].equals("VOL")) vols.add(new String[]{p[1], p[2], p[3], p[4], p[5]});
+                    else if (p.length == 3 && p[0].equals("DISK")) disks.add(new String[]{p[1], p[2]});
+                }
                 for (String l : Bridge.run(LINK + "info", 20, null).out.split("\n")) {
                     String[] p = l.trim().split("\\|", 3);
                     if (p.length == 3 && p[0].equals("ENV")) env.put(p[1], p[2]);
@@ -203,8 +221,12 @@ public class MainActivity extends Activity {
     private void render() {
         styleNav();
         content.removeAllViews();
-        if (tab == LINKS) renderLinks();
-        else if (tab == OFFLOAD) renderOffload();
+        if (tab == HOME) renderHome();
+        else if (tab == GAMES) renderGames();
+        else if (tab == INSTALL) renderInstall();
+        else if (tab == SDCARD) renderSdCard();
+        else if (moreSub == LINKS) renderLinks();
+        else if (moreSub == OFFLOAD) renderOffload();
         else renderGuide();
     }
 
@@ -221,12 +243,14 @@ public class MainActivity extends Activity {
         titles.addView(Ui.margin(ui.text(sub, 13, Ui.DIM, false), 0, ui.dp(2), 0, 0));
 
         LinearLayout chips = new LinearLayout(this);
-        chips.addView(ui.chip(runnerOn ? "Runner on" : "Runner off", runnerOn ? Ui.OK : Ui.BAD));
+        chips.addView(ui.chip(runnerOn ? "Helper on" : "Helper off", runnerOn ? Ui.OK : Ui.BAD));
         if (runnerOn) {
-            chips.addView(Ui.margin(ui.chip("SD " + mb(env.get("sd_free_mb")) + " free", Ui.ACCENT), ui.dp(8), 0, 0, 0));
-            chips.addView(Ui.margin(ui.chip("Internal " + mb(env.get("int_free_mb")) + " free", Ui.ACCENT), ui.dp(8), 0, 0, 0));
+            if (tab == MORE) {
+                chips.addView(Ui.margin(ui.chip("SD " + mb(env.get("sd_free_mb")) + " free", Ui.ACCENT), ui.dp(8), 0, 0, 0));
+                chips.addView(Ui.margin(ui.chip("Internal " + mb(env.get("int_free_mb")) + " free", Ui.ACCENT), ui.dp(8), 0, 0, 0));
+            }
             boolean perm = "Permissive".equals(env.get("selinux"));
-            chips.addView(Ui.margin(ui.chip("SELinux " + env.get("selinux"), perm ? Ui.OK : Ui.WARN), ui.dp(8), 0, 0, 0));
+            if (!perm && env.get("selinux") != null && !env.get("selinux").isEmpty()) chips.addView(Ui.margin(ui.chip("SELinux " + env.get("selinux"), Ui.WARN), ui.dp(8), 0, 0, 0));
         }
         View chipScroll = ui.hscroll(chips);
 
@@ -242,6 +266,7 @@ public class MainActivity extends Activity {
             h.addView(chipScroll, Ui.margin(Ui.lp(-1, -2), 0, ui.dp(12), 0, 0));
         }
         content.addView(Ui.margin(h, 0, 0, 0, ui.dp(16)));
+        if (tab == MORE) content.addView(moreTabs());
     }
 
     private LinearLayout row() {
@@ -255,7 +280,7 @@ public class MainActivity extends Activity {
     // ---------- Links ----------
 
     private void renderLinks() {
-        header("Links", runnerOn ? mountedCount() + " of " + links.size() + " links mounted" : "Runner is not reachable");
+        header("Moved data", runnerOn ? mountedCount() + " of " + links.size() + " moved folders are connected" : "The helper is not running");
         if (!runnerNeeded()) return;
 
         LinearLayout bar = row();
@@ -274,7 +299,7 @@ public class MainActivity extends Activity {
             TextView sub = ui.text("Move a game's data to the SD card to free internal storage. It keeps working as before.", 13, Ui.DIM, false);
             sub.setGravity(Gravity.CENTER);
             empty.addView(Ui.margin(sub, 0, ui.dp(6), 0, ui.dp(16)));
-            empty.addView(ui.button("Offload a game", Ui.PRIMARY, v -> { tab = OFFLOAD; render(); }));
+            empty.addView(ui.button("Move a game", Ui.PRIMARY, v -> { tab = GAMES; render(); }));
             content.addView(empty);
             return;
         }
@@ -304,7 +329,7 @@ public class MainActivity extends Activity {
         LinearLayout tags = new LinearLayout(this);
         tags.setOrientation(LinearLayout.VERTICAL);
         tags.setGravity(Gravity.END);
-        tags.addView(ui.tag(l[1].equals("ext4-image") ? "EXT4" : "PLAIN", Ui.ACCENT));
+        tags.addView(ui.tag(rel.startsWith("private/") ? "PRIVATE" : l[1].equals("ext4-image") ? "EXT4" : "PLAIN", Ui.ACCENT));
         tags.addView(Ui.margin(ui.tag(mounted ? "MOUNTED" : "NOT MOUNTED", mounted ? Ui.OK : Ui.WARN), 0, ui.dp(4), 0, 0));
         top.addView(tags);
         card.addView(top);
@@ -323,7 +348,7 @@ public class MainActivity extends Activity {
     // ---------- Offload ----------
 
     private void renderOffload() {
-        header("Offload a game", browse == null ? "Tap a folder to move it to the SD card" : "Choose a folder to link to the SD card");
+        header("Pick a folder", browse == null ? "Advanced: move a single folder to the SD card" : "Choose a folder to move to the SD card");
         if (!runnerNeeded()) return;
         if (browse != null) { renderBrowser(); return; }
         if (offloadRows == null) {
@@ -359,6 +384,26 @@ public class MainActivity extends Activity {
             }
         }
 
+        if (!privateRows.isEmpty()) {
+            content.addView(section("App-private data (advanced)"));
+            content.addView(Ui.margin(ui.text("Some apps keep their big files in private storage instead of Android/data, "
+                    + "so they can't be seen above. Moving it works, but read the warning first.", 13, Ui.DIM, false), 0, 0, 0, ui.dp(12)));
+            long pmax = num(privateRows.get(0)[2]);
+            for (String[] p : privateRows) {
+                final String rel = p[1];
+                final long kb = num(p[2]);
+                final String name = label(rel);
+                content.addView(entryCard(rel, name, ui.text(size(kb), 16, Ui.TEXT, true), ui.bar(kb / (float) pmax, Ui.WARN),
+                        v -> confirm("Move " + name + "'s private data to the SD card?",
+                                size(kb) + " of the app's own storage will be copied into an ext4 image on the SD card, verified, then "
+                                        + "deleted from internal storage. The app is force-stopped first.\n\n"
+                                        + "After EVERY reboot, run entrypoint.sh or boot.sh before opening this app. Otherwise it starts "
+                                        + "with empty data. If the SD card is removed, the app loses its data.\n\n"
+                                        + "Don't use this for apps that must run in the background or at boot.",
+                                "Move", true, () -> exec("Offload " + rel, LINK + "add '" + rel + "'", 21600, () -> refresh(true)))));
+            }
+        }
+
         List<ApplicationInfo> fresh = appsWithoutData();
         if (!fresh.isEmpty()) {
             content.addView(section("Installed apps with no data folder yet"));
@@ -377,22 +422,25 @@ public class MainActivity extends Activity {
         setBusy(true);
         ex.execute(() -> {
             Bridge.Result r = Bridge.run(LINK + "sizes", 300, null);
-            List<String[]> rows = new ArrayList<>();
+            List<String[]> rows = new ArrayList<>(), priv = new ArrayList<>();
             Set<String> seen = new HashSet<>();
             for (String l : r.out.split("\n")) {
                 String[] p = l.trim().split("\\|");
                 if (p.length != 4 || !p[0].equals("SIZE") || !safe(p[1])) continue;
-                seen.add(p[1]);
-                if (p[3].equals("0") && num(p[2]) > 20 * 1024) rows.add(p);
+                boolean isPriv = p[1].startsWith("private/");
+                if (!isPriv) seen.add(p[1]);
+                if (p[3].equals("0") && num(p[2]) > 20 * 1024) (isPriv ? priv : rows).add(p);
             }
             Collections.sort(rows, (a, c) -> Long.compare(num(c[2]), num(a[2])));
+            Collections.sort(priv, (a, c) -> Long.compare(num(c[2]), num(a[2])));
             ui(() -> {
                 busy = false;
                 setBusy(false);
                 existing.clear();
                 existing.addAll(seen);
                 offloadRows = rows;
-                if (tab == OFFLOAD) render();
+                privateRows = priv;
+                if (tab == GAMES || (tab == MORE && moreSub == OFFLOAD)) render();
             });
         });
     }
@@ -403,19 +451,25 @@ public class MainActivity extends Activity {
 
     /** A tappable row: app icon or letter tile, name, path, a right-hand widget and an optional line below. */
     private View entryCard(String rel, String name, View right, View below, View.OnClickListener l) {
+        return entryCard(rel, name, right, below, l, appIcon(rel));
+    }
+
+    private View entryCard(String rel, String name, View right, View below, View.OnClickListener l, Drawable icon) {
         LinearLayout card = ui.tappableCard(l);
         LinearLayout top = row();
-        top.addView(ui.avatar(appIcon(rel), name, 44));
+        top.addView(ui.avatar(icon, name, 44));
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
         TextView title = ui.text(name, 16, Ui.TEXT, true);
         title.setSingleLine();
         title.setEllipsize(TextUtils.TruncateAt.END);
-        TextView sub = ui.mono(rel, 11, Ui.DIM);
-        sub.setSingleLine();
-        sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         names.addView(title);
-        names.addView(Ui.margin(sub, 0, ui.dp(2), 0, 0));
+        if (!rel.isEmpty()) {
+            TextView sub = ui.mono(rel, 11, Ui.DIM);
+            sub.setSingleLine();
+            sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            names.addView(Ui.margin(sub, 0, ui.dp(2), 0, 0));
+        }
         top.addView(names, Ui.margin(new LinearLayout.LayoutParams(0, -2, 1), ui.dp(12), 0, ui.dp(8), 0));
         top.addView(right);
         card.addView(top);
@@ -445,6 +499,483 @@ public class MainActivity extends Activity {
         AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Space to reserve for " + name)
                 .setItems(labels, (dlg, i) -> exec("Link " + rel, LINK + "add '" + rel + "' " + mb[i], 21600, () -> refresh(true)))
+                .setNegativeButton("Cancel", null).create();
+        d.show();
+        d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    // ---------- Apps (adoptable SD storage) ----------
+
+    private String[] appVolume() {
+        for (String[] v : vols) if (v[0].equals("private") && v[2].equals("mounted")) return v;
+        return null;
+    }
+
+    private String where(String loc) { return loc.equals("internal") ? "Internal" : "SD card"; }
+
+    // ---------- shared pieces ----------
+
+    private View moreTabs() {
+        String[] names = {"Moved data", "Pick a folder", "Setup help"};
+        LinearLayout seg = row();
+        for (int i = 0; i < 3; i++) {
+            final int t = i;
+            seg.addView(Ui.margin(ui.button(names[i], i == moreSub ? Ui.PRIMARY : Ui.SECONDARY, v -> { moreSub = t; browse = null; render(); }), i == 0 ? 0 : ui.dp(8), 0, 0, 0));
+        }
+        return Ui.margin(ui.hscroll(seg), 0, 0, 0, ui.dp(16));
+    }
+
+    /** The mounted SD card's normal (files) part, or null. */
+    private File sdRoot() {
+        File[] vs = new File("/storage").listFiles();
+        if (vs != null) for (File v : vs) if (!v.getName().equals("emulated") && !v.getName().equals("self") && v.canRead()) return v;
+        return null;
+    }
+
+    private void meter(LinearLayout card, String title, String text, float used, int color) {
+        card.addView(Ui.margin(ui.text(title, 13, Ui.DIM, true), 0, ui.dp(10), 0, 0));
+        card.addView(Ui.margin(ui.text(text, 16, Ui.TEXT, true), 0, ui.dp(2), 0, ui.dp(6)));
+        card.addView(ui.bar(Math.max(0f, Math.min(1f, used)), color));
+    }
+
+    /** A highlighted "do this next" card. Secondary button is optional. */
+    private View hero(int color, String title, String body, String primary, Runnable onPrimary, String secondary, Runnable onSecondary) {
+        LinearLayout c = ui.card();
+        c.setBackground(ui.shape(color == Ui.OK ? 0xFF12332B : color == Ui.WARN ? 0xFF3A2F10 : Ui.ACCENT_DIM, 16, color, 1));
+        c.addView(ui.text(title, 18, Ui.TEXT, true));
+        c.addView(Ui.margin(ui.text(body, 14, Ui.TEXT, false), 0, ui.dp(6), 0, ui.dp(14)));
+        LinearLayout b = row();
+        if (primary != null) b.addView(ui.button(primary, Ui.PRIMARY, v -> onPrimary.run()));
+        if (secondary != null) b.addView(Ui.margin(ui.button(secondary, Ui.SECONDARY, v -> onSecondary.run()), primary == null ? 0 : ui.dp(8), 0, 0, 0));
+        if (primary != null || secondary != null) c.addView(ui.hscroll(b));
+        return Ui.margin(c, 0, 0, 0, ui.dp(16));
+    }
+
+    private View goal(int icon, String title, String desc, String tag, View.OnClickListener l) {
+        LinearLayout card = ui.tappableCard(l);
+        LinearLayout top = row();
+        top.addView(ui.icon(icon, Ui.ACCENT, 28));
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.addView(ui.text(title, 16, Ui.TEXT, true));
+        t.addView(Ui.margin(ui.text(desc, 13, Ui.DIM, false), 0, ui.dp(2), 0, 0));
+        top.addView(t, Ui.margin(new LinearLayout.LayoutParams(0, -2, 1), ui.dp(16), 0, ui.dp(8), 0));
+        if (tag != null) top.addView(ui.tag(tag, Ui.OK));
+        card.addView(top);
+        return Ui.margin(card, 0, 0, 0, ui.dp(12));
+    }
+
+    /** Dialog of big tappable choices, each {title, description, Runnable, optional tag}. */
+    private void choices(String title, String sub, List<Object[]> opts) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(16), ui.dp(4), ui.dp(16), 0);
+        if (sub != null) box.addView(Ui.margin(ui.text(sub, 13, Ui.DIM, false), 0, 0, 0, ui.dp(12)));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        for (Object[] o : opts) {
+            LinearLayout c = ui.tappableCard(v -> { dlg[0].dismiss(); ((Runnable) o[2]).run(); });
+            LinearLayout head = row();
+            head.addView(ui.text((String) o[0], 15, Ui.TEXT, true));
+            if (o.length > 3 && o[3] != null) head.addView(Ui.margin(ui.tag((String) o[3], Ui.OK), ui.dp(8), 0, 0, 0));
+            c.addView(head);
+            c.addView(Ui.margin(ui.text((String) o[1], 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+            box.addView(Ui.margin(c, 0, 0, 0, ui.dp(10)));
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        dlg[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(title).setView(sv).setNegativeButton("Cancel", null).create();
+        dlg[0].show();
+        dlg[0].getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+        dlg[0].getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    private void openHandheldSettings() {
+        try {
+            startActivity(new Intent().setComponent(new ComponentName("com.rp.settings", "com.ro.settings.activity.MainSettingsActivity")));
+        } catch (Exception e) {
+            toast("Handheld Settings not found on this device");
+        }
+    }
+
+    // ---------- Home ----------
+
+    private void renderHome() {
+        header("Home", "Keep your games on the SD card, not on internal storage");
+
+        boolean granted = Environment.isExternalStorageManager();
+        File sd = sdRoot();
+        boolean hasLinks = !Reminder.linkedRels().isEmpty();
+        if (!granted) {
+            content.addView(hero(Ui.WARN, "Step 1: Allow file access",
+                    "This app needs permission to see your files so it can move them. Tap Allow, switch the toggle on, then press Back.",
+                    "Allow", () -> startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()))), null, null));
+        } else if (!runnerOn) {
+            content.addView(hero(Ui.WARN, "Step 2: Turn on the helper",
+                    "Android does not let normal apps move game folders, but your Retroid has a built-in tool that can. "
+                            + "You start it once, and again after every restart:\n\n"
+                            + "1. Tap Open Handheld Settings\n2. Advanced, then Run script as Root\n3. Pick /sdcard/retroidRootRunner/entrypoint.sh\n4. Come back here and tap Check again"
+                            + (hasLinks ? "\n\nGames you moved to the SD card stay empty until you do this." : ""),
+                    "Open Handheld Settings", this::openHandheldSettings, "Check again", this::refresh));
+        } else if (sd == null) {
+            content.addView(hero(Ui.WARN, "Step 3: Insert an SD card", "No SD card found. Put one in, then check again.", "Check again", this::refresh, null, null));
+        } else {
+            content.addView(hero(Ui.OK, "You're ready", "Pick what you want to do below. Nothing is changed until you confirm.", null, null, null, null));
+        }
+
+        content.addView(section("What do you want to do?"));
+        content.addView(goal(R.drawable.ic_apps, "Free up space", "See which games use the most space and move them to the SD card.", null, v -> { tab = GAMES; render(); }));
+        content.addView(goal(R.drawable.ic_download, "Install a game onto the SD card", "Pick a downloaded APK file and choose where it goes.", null, v -> { tab = INSTALL; render(); }));
+        content.addView(goal(R.drawable.ic_sd, "Get my SD card ready", appVolume() != null ? "Done: whole games can live on your card." : "Learn the two ways to use your card for games.",
+                appVolume() != null ? "DONE" : null, v -> { tab = SDCARD; render(); }));
+
+        LinearLayout m = ui.card();
+        StatFs in = new StatFs(Environment.getDataDirectory().getPath());
+        long inTot = in.getTotalBytes(), inFree = in.getAvailableBytes();
+        meter(m, "INTERNAL STORAGE", size(inFree / 1024) + " free of " + size(inTot / 1024), 1f - inFree / (float) inTot, inFree < inTot * 0.15 ? Ui.WARN : Ui.ACCENT);
+        if (sd != null) {
+            StatFs sf = new StatFs(sd.getPath());
+            meter(m, appVolume() != null ? "SD CARD: FILES PART" : "SD CARD", size(sf.getAvailableBytes() / 1024) + " free of " + size(sf.getTotalBytes() / 1024),
+                    1f - sf.getAvailableBytes() / (float) sf.getTotalBytes(), Ui.ACCENT);
+        }
+        String[] av = appVolume();
+        if (av != null) meter(m, "SD CARD: GAME PART", size(num(av[4])) + " free of " + size(num(av[3])), 1f - num(av[4]) / (float) Math.max(1, num(av[3])), Ui.ACCENT);
+        if (sd == null) m.addView(Ui.margin(ui.text("No SD card found", 14, Ui.DIM, false), 0, ui.dp(12), 0, 0));
+        content.addView(Ui.margin(m, 0, 0, 0, ui.dp(16)));
+    }
+
+    // ---------- Games ----------
+
+    private static final class Game {
+        String pkg, name, loc = "internal";
+        long appKb, dataKb;
+        boolean fixed;   // installed so Android cannot move it
+        final List<String> dataRels = new ArrayList<>(), linkedRels = new ArrayList<>();
+        long internalKb() { return (loc.equals("internal") ? appKb : 0) + dataKb; }
+    }
+
+    private List<Game> buildGames() {
+        Map<String, Game> m = new HashMap<>();
+        for (String[] a : appRows) {
+            Game g = new Game();
+            g.pkg = a[0];
+            g.loc = a[1];
+            g.appKb = num(a[2]);
+            g.fixed = a[3].equals("fixed");
+            g.name = label("Android/data/" + a[0]);
+            m.put(g.pkg, g);
+        }
+        for (String[] r : offloadRows) {
+            Game g = m.get(r[1].substring(r[1].lastIndexOf('/') + 1));
+            if (g != null && !r[1].startsWith("private/")) { g.dataKb += num(r[2]); g.dataRels.add(r[1]); }
+        }
+        for (String[] l : links) {
+            if (!l[0].startsWith("Android/data/") && !l[0].startsWith("Android/obb/")) continue;
+            Game g = m.get(l[0].substring(l[0].lastIndexOf('/') + 1));
+            if (g != null) g.linkedRels.add(l[0]);
+        }
+        List<Game> out = new ArrayList<>(m.values());
+        Collections.sort(out, (x, y) -> x.internalKb() != y.internalKb() ? Long.compare(y.internalKb(), x.internalKb()) : x.name.compareToIgnoreCase(y.name));
+        return out;
+    }
+
+    private void renderGames() {
+        header("Games and apps", "Biggest on internal storage first. Tap one to move it.");
+        if (!runnerNeeded()) return;
+        if (appRows == null || offloadRows == null) {
+            LinearLayout scanning = ui.card();
+            scanning.addView(ui.text("Looking at your games... this can take a minute.", 14, Ui.DIM, false));
+            content.addView(scanning);
+            if (!busy) { if (appRows == null) scanApps(); else scan(); }
+            return;
+        }
+        List<Game> games = buildGames();
+        long total = 0;
+        for (Game g : games) total += g.internalKb();
+        LinearLayout sum = ui.card();
+        sum.addView(ui.text(size(total) + " of games and their data is on internal storage", 15, Ui.TEXT, true));
+        sum.addView(Ui.margin(ui.text(appVolume() != null ? "Your SD card is ready for whole games." : "Tip: to move whole games, get your SD card ready in the SD card tab. You can still move just their data now.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+        content.addView(Ui.margin(sum, 0, 0, 0, ui.dp(16)));
+
+        for (final Game g : games) {
+            long internal = g.internalKb();
+            boolean small = internal < 20 * 1024;
+            View right;
+            if (small) {
+                right = ui.tag(g.loc.equals("internal") && g.linkedRels.isEmpty() ? "SMALL" : "ON SD CARD", g.loc.equals("internal") && g.linkedRels.isEmpty() ? Ui.DIM : Ui.OK);
+            } else {
+                LinearLayout r = new LinearLayout(this);
+                r.setOrientation(LinearLayout.VERTICAL);
+                r.setGravity(Gravity.END);
+                r.addView(ui.text(size(internal), 16, Ui.TEXT, true));
+                r.addView(ui.text("on internal", 11, Ui.DIM, false));
+                right = r;
+            }
+            StringBuilder sb = new StringBuilder("Game " + size(g.appKb) + (g.loc.equals("internal") ? " on internal" : " on SD card") + (g.fixed ? " (can't be moved)" : ""));
+            if (g.dataKb > 0) sb.append("  |  Extra data ").append(size(g.dataKb)).append(" on internal");
+            if (!g.linkedRels.isEmpty()) sb.append("  |  Extra data on SD card");
+            content.addView(entryCard("", g.name, right, ui.text(sb.toString(), 12, Ui.DIM, false), v -> gameChoices(g), appIcon("Android/data/" + g.pkg)));
+        }
+    }
+
+    private void gameChoices(final Game g) {
+        final String[] av = appVolume();
+        List<Object[]> o = new ArrayList<>();
+        boolean best = true;
+        if (g.loc.equals("internal") && g.fixed) {
+            o.add(new Object[]{"This game can't be moved to the SD card", "It was installed in a way Android can't move (usually from the Play Store). To put it on the card, uninstall it and install it again from an APK file in the Install tab.",
+                    (Runnable) () -> toast("Reinstall it from an APK to use the SD card")});
+        } else if (g.loc.equals("internal")) {
+            if (av != null) {
+                o.add(new Object[]{"Move the whole game to the SD card", "Moves the game and its files (" + size(g.appKb) + "). Nothing to remember afterwards. Big games take a while.",
+                        (Runnable) () -> moveDialog(g.pkg, g.name, g.loc, g.appKb), "BEST"});
+                best = false;
+            } else {
+                o.add(new Object[]{"Move the whole game (card not ready)", "Whole games need your SD card prepared first. Tap to see how.",
+                        (Runnable) () -> { tab = SDCARD; render(); }});
+            }
+        } else {
+            o.add(new Object[]{"Bring the game back to internal storage", "Moves it back from the SD card.",
+                    (Runnable) () -> moveDialog(g.pkg, g.name, g.loc, g.appKb)});
+        }
+        if (g.dataKb > 0) {
+            o.add(new Object[]{"Move only its extra data to the SD card", "Keeps the game on internal storage but moves its big data folders (" + size(g.dataKb)
+                    + "). Works without erasing your card. After every restart you must tap one script.",
+                    (Runnable) () -> confirm("Move " + g.name + "'s data to the SD card?",
+                            size(g.dataKb) + " will be copied to the SD card, checked, then deleted from internal storage. The game is closed first.\n\n"
+                                    + "This can take many minutes. Keep the screen on.\n\nAfter EVERY restart run entrypoint.sh again before opening this game, or it starts with empty data.",
+                            "Move", false, () -> exec("Move data: " + g.name, joinLink("add", g.dataRels), 21600, () -> refresh(true))),
+                    best ? "BEST" : null});
+        }
+        if (!g.linkedRels.isEmpty()) {
+            o.add(new Object[]{"Bring its extra data back to internal", "Copies the data back from the SD card and disconnects it.",
+                    (Runnable) () -> confirm("Bring " + g.name + "'s data back?", "Copies the data back to internal storage. You need enough free space for it.", "Bring back", false,
+                            () -> exec("Restore data: " + g.name, joinLink("restore", g.linkedRels), 21600, () -> refresh(true)))});
+        }
+        if (o.isEmpty()) { toast("Nothing to move for " + g.name); return; }
+        choices(g.name, "What do you want to do?", o);
+    }
+
+    private String joinLink(String verb, List<String> rels) {
+        StringBuilder sb = new StringBuilder();
+        for (String r : rels) sb.append(LINK).append(verb).append(" '").append(r).append("'\n");
+        return sb.toString();
+    }
+
+    // ---------- Install ----------
+
+    private void renderInstall() {
+        header("Install a game", "Put a downloaded APK file where you want it");
+        if (!runnerNeeded()) return;
+        if (appVolume() == null) {
+            LinearLayout need = ui.card();
+            need.addView(ui.text("Want to install onto the SD card?", 15, Ui.TEXT, true));
+            need.addView(Ui.margin(ui.text("Get your SD card ready first. Without that, games install on internal storage.", 13, Ui.DIM, false), 0, ui.dp(4), 0, ui.dp(12)));
+            need.addView(ui.button("Get my SD card ready", Ui.SECONDARY, v -> { tab = SDCARD; render(); }));
+            content.addView(Ui.margin(need, 0, 0, 0, ui.dp(16)));
+        }
+        if (appRows == null) {
+            LinearLayout scanning = ui.card();
+            scanning.addView(ui.text("Reading installed apps...", 14, Ui.DIM, false));
+            content.addView(scanning);
+            if (!busy) scanApps();
+            return;
+        }
+        content.addView(section("Step 1: pick the APK file"));
+        content.addView(Ui.margin(ui.text("Downloaded games are usually in your Download folder. Only single .apk files work; .xapk and .apks bundles do not.", 13, Ui.DIM, false), 0, 0, 0, ui.dp(12)));
+        if (apkFiles == null) {
+            content.addView(ui.button("Find my APK files", Ui.PRIMARY, v -> scanApks()));
+        } else if (apkFiles.isEmpty()) {
+            content.addView(Ui.margin(ui.text("No .apk files found in Download or at the top of your storage.", 13, Ui.DIM, false), 0, 0, 0, ui.dp(12)));
+            content.addView(ui.button("Look again", Ui.SECONDARY, v -> scanApks()));
+        } else {
+            content.addView(Ui.margin(ui.button("Look again", Ui.SECONDARY, v -> scanApks()), 0, 0, 0, ui.dp(12)));
+            content.addView(Ui.margin(ui.text("Step 2: tap a file, then choose where it goes", 13, Ui.DIM, true), 0, 0, 0, ui.dp(10)));
+            for (File f : apkFiles) {
+                final PackageInfo pi = apkInfo.get(f.getPath());
+                final String name = String.valueOf(pi.applicationInfo.loadLabel(getPackageManager()));
+                final String cur = appLocation(pi.packageName);
+                content.addView(entryCard(f.getPath().replace("/storage/emulated/0/", ""), name,
+                        ui.tag(cur == null ? "NOT INSTALLED" : "UPDATE", cur == null ? Ui.OK : Ui.WARN), null, v -> installDialog(f, pi, name, cur),
+                        pi.applicationInfo.loadIcon(getPackageManager())));
+            }
+        }
+    }
+
+    // ---------- SD card ----------
+
+    private void renderSdCard() {
+        header("SD card", "Two ways to use it for games");
+        final String[] av = appVolume();
+        File sd = sdRoot();
+        if (av != null) {
+            LinearLayout st = ui.card();
+            st.addView(ui.text("Your SD card is ready", 16, Ui.TEXT, true));
+            st.addView(Ui.margin(ui.text("It is split in two. Whole games can live in the game part and keep working after a restart, with nothing to tap.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+            meter(st, "GAME PART", size(num(av[4])) + " free of " + size(num(av[3])), 1f - num(av[4]) / (float) Math.max(1, num(av[3])), Ui.ACCENT);
+            for (String[] v : vols) {
+                if (!v[0].equals("public")) continue;
+                meter(st, "FILES PART (ROMs, photos, a PC can read it)", size(num(v[4])) + " free of " + size(num(v[3])), 1f - num(v[4]) / (float) Math.max(1, num(v[3])), Ui.ACCENT);
+            }
+            LinearLayout b = row();
+            b.addView(ui.button("Move games", Ui.PRIMARY, v -> { tab = GAMES; render(); }));
+            b.addView(Ui.margin(ui.button("Install a game", Ui.SECONDARY, v -> { tab = INSTALL; render(); }), ui.dp(8), 0, 0, 0));
+            st.addView(Ui.margin(ui.hscroll(b), 0, ui.dp(14), 0, 0));
+            content.addView(Ui.margin(st, 0, 0, 0, ui.dp(12)));
+            LinearLayout know = ui.card();
+            know.addView(ui.text("Good to know", 15, Ui.TEXT, true));
+            know.addView(Ui.margin(ui.text("If you take the card out, games on its game part stop working until it is back. "
+                    + "That part is locked to this device, so a PC or another device cannot read it. "
+                    + "Big games load at SD card speed, which can be slower than internal storage. "
+                    + "To undo all this you have to erase the card.", 13, Ui.DIM, false), 0, ui.dp(6), 0, 0));
+            content.addView(know);
+            return;
+        }
+        if (sd == null && disks.isEmpty()) {
+            LinearLayout none = ui.card();
+            none.addView(ui.text("No SD card found", 16, Ui.TEXT, true));
+            none.addView(Ui.margin(ui.text("Put an SD card in your Retroid, then come back.", 13, Ui.DIM, false), 0, ui.dp(4), 0, ui.dp(12)));
+            none.addView(ui.button("Check again", Ui.SECONDARY, v -> refresh()));
+            content.addView(none);
+            return;
+        }
+
+        content.addView(Ui.margin(ui.text("Not sure which to pick? If your card already has ROMs or files you want to keep, choose Way 1. "
+                + "If the card is new or empty and you want the simplest result, choose Way 2.", 13, Ui.DIM, false), 0, 0, 0, ui.dp(12)));
+
+        LinearLayout one = ui.card();
+        one.addView(ui.text("Way 1: Move a game's data", 16, Ui.TEXT, true));
+        one.addView(Ui.margin(ui.text("Keeps your card as it is. The big data of a game moves to the card and the game still works as normal.\n\n"
+                + "Good: nothing is erased, a PC can still read the card.\nTrade-off: after every restart you tap one script, "
+                + "otherwise moved games start empty.", 13, Ui.DIM, false), 0, ui.dp(6), 0, ui.dp(12)));
+        one.addView(ui.button("Choose games to move", Ui.PRIMARY, v -> { tab = GAMES; render(); }));
+        content.addView(Ui.margin(one, 0, 0, 0, ui.dp(12)));
+
+        LinearLayout two = ui.card();
+        two.addView(ui.text("Way 2: Use the card like extra internal storage", 16, Ui.TEXT, true));
+        two.addView(Ui.margin(ui.text("Splits the card in two: a normal part for ROMs and files, and a locked part where whole games are installed.\n\n"
+                + "Good: nothing to tap after a restart, and you can install games straight onto the card.\n"
+                + "Trade-off: this ERASES the whole card. The game part only works in this device, and games load at SD card speed.", 13, Ui.DIM, false), 0, ui.dp(6), 0, ui.dp(12)));
+        if (disks.isEmpty()) two.addView(ui.text("Your card was not detected as splittable. Remove and reinsert it, then check again.", 13, Ui.WARN, false));
+        else two.addView(ui.button("Prepare my SD card (erases it)", Ui.DANGER, v -> partitionDialog()));
+        content.addView(two);
+    }
+
+    private String appLocation(String pkg) {
+        if (appRows != null) for (String[] a : appRows) if (a[0].equals(pkg)) return a[1];
+        return null;
+    }
+
+    private void scanApps() {
+        busy = true;
+        setBusy(true);
+        ex.execute(() -> {
+            List<String[]> rows = new ArrayList<>();
+            for (String l : Bridge.run(STORE + "apps", 120, null).out.split("\n")) {
+                String[] p = l.trim().split("\\|");
+                if (p.length >= 4 && p[0].equals("APP") && p[1].matches("[A-Za-z0-9._]+")) rows.add(new String[]{p[1], p[2], p[3], p.length > 4 ? p[4] : ""});
+            }
+            Collections.sort(rows, (a, c) -> Long.compare(num(c[2]), num(a[2])));
+            ui(() -> {
+                busy = false;
+                setBusy(false);
+                appRows = rows;
+                if (tab == GAMES || tab == INSTALL) render();
+            });
+        });
+    }
+
+    /** Looks for .apk files in the storage roots, Download and Downloads (one level of subfolders). */
+    private void scanApks() {
+        List<File> dirs = new ArrayList<>();
+        List<File> roots = new ArrayList<>();
+        roots.add(new File("/storage/emulated/0"));
+        File[] vs = new File("/storage").listFiles();
+        if (vs != null) for (File v : vs) if (!v.getName().equals("emulated") && !v.getName().equals("self")) roots.add(v);
+        for (File r : roots) {
+            dirs.add(r);
+            for (String d : new String[]{"Download", "Downloads"}) {
+                File dl = new File(r, d);
+                dirs.add(dl);
+                File[] subs = dl.listFiles(File::isDirectory);
+                if (subs != null) dirs.addAll(Arrays.asList(subs));
+            }
+        }
+        List<File> found = new ArrayList<>();
+        apkInfo.clear();
+        for (File d : dirs) {
+            File[] fs = d.listFiles(f -> f.isFile() && f.getName().toLowerCase().endsWith(".apk"));
+            if (fs == null) continue;
+            for (File f : fs) {
+                PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+                if (pi == null || pi.applicationInfo == null || pi.packageName.equals(getPackageName())) continue;
+                pi.applicationInfo.sourceDir = pi.applicationInfo.publicSourceDir = f.getPath();
+                apkInfo.put(f.getPath(), pi);
+                found.add(f);
+            }
+        }
+        apkFiles = found;
+        render();
+    }
+
+    private void installDialog(File f, PackageInfo pi, String name, String cur) {
+        if (f.getPath().indexOf('\'') >= 0 || f.getPath().indexOf('\n') >= 0) { toast("The file name has a quote in it; rename it first"); return; }
+        final String[] av = appVolume();
+        final String info = name + " " + pi.versionName + ", " + size(f.length() / 1024);
+        if (cur != null) {
+            // An installed app is updated where it already lives.
+            confirm("Update " + name + "?", info + "\n\nThe update stays on " + where(cur).toLowerCase() + ".", "Update", false,
+                    () -> runInstall(name, cur, f));
+            return;
+        }
+        if (av == null) {
+            confirm("Install " + name + "?", info + "\n\nIt will be installed on internal storage. Set up the SD card above to install to it.", "Install", false,
+                    () -> runInstall(name, "internal", f));
+            return;
+        }
+        final String[] targets = {"internal", av[1]};
+        final String[] labels = {"Internal storage", "SD card (" + size(num(av[4])) + " free)"};
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Install " + name + " to")
+                .setItems(labels, (dlg, i) -> runInstall(name, targets[i], f))
+                .setNegativeButton("Cancel", null).create();
+        d.show();
+        d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    private void runInstall(String name, String target, File f) {
+        exec("Install " + name, STORE + "install " + target + " '" + f.getPath() + "'", 21600, () -> { appRows = null; refresh(false); });
+    }
+
+    private void moveDialog(String pkg, String name, String loc, long kb) {
+        final String[] av = appVolume();
+        final boolean toSd = loc.equals("internal");
+        if (toSd && av == null) { toast("Set up the SD card for apps first"); return; }
+        final String target = toSd ? av[1] : "internal";
+        confirm((toSd ? "Move " + name + " to the SD card?" : "Move " + name + " to internal storage?"),
+                "The app and its saved data (" + size(kb) + " of app files) are copied, then removed from the old place. "
+                        + "The app is closed first. Large games can take many minutes at SD card speed; keep the screen on."
+                        + (toSd ? "\n\nSome apps refuse to move. Android will say so and nothing changes." : ""),
+                "Move", false, () -> exec("Move " + name, STORE + "move " + pkg + " " + target, 21600, () -> { appRows = null; refresh(false); }));
+    }
+
+    private void partitionDialog() {
+        final String[] labels = {"Mostly games: 25% for files, 75% for games", "Half and half (good for most people)", "Mostly files: 75% for files, 25% for games"};
+        final int[] pct = {25, 50, 75};
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("How should the card be split?")
+                .setItems(labels, (dlg, i) -> confirm("Erase the SD card?",
+                        "Everything on the SD card is deleted, including ROMs, and any links to it stop working. "
+                                + "The card is split " + pct[i] + "% normal / " + (100 - pct[i]) + "% apps.\n\n"
+                                + "The game part is encrypted and tied to this device: a card reader or another device cannot read it. "
+                                + "To undo this later you must erase the card again.\n\n"
+                                + "Android stops the helper while it does this. That is normal: afterwards start it again (Home shows how).",
+                        "Erase and split", true, () -> exec("Set up SD card", STORE + "partition " + pct[i], 120, () -> {
+                            toast("Done. Start the helper again to see your card.");
+                            refresh(true);
+                        })))
                 .setNegativeButton("Cancel", null).create();
         d.show();
         d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
@@ -518,14 +1049,14 @@ public class MainActivity extends Activity {
     private void renderGuide() {
         boolean granted = Environment.isExternalStorageManager();
         boolean scripts = new File(Bridge.BASE, "link.sh").exists();
-        header("Setup guide", "Checklist and boot steps");
+        header("Setup help", "Checklist and what to do after a restart");
 
         LinearLayout status = ui.card();
         status.addView(ui.text("Status", 15, Ui.TEXT, true));
         status.addView(statusRow(granted, "All-files access", granted ? null : "Grant",
                 v -> startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())))));
         status.addView(statusRow(scripts, "Scripts installed on the device", scripts ? null : "Install", v -> { installScripts(); render(); }));
-        status.addView(statusRow(runnerOn, "Root runner is running", runnerOn ? null : "Recheck", v -> refresh()));
+        status.addView(statusRow(runnerOn, "Helper is running (started with Run script as Root)", runnerOn ? null : "Recheck", v -> refresh()));
         boolean notif = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
         status.addView(statusRow(notif, "Boot reminder notifications", notif ? null : "Allow",
                 v -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))));
@@ -607,9 +1138,9 @@ public class MainActivity extends Activity {
     private boolean runnerNeeded() {
         if (runnerOn) return true;
         LinearLayout card = ui.card();
-        card.addView(ui.text("The root runner is not running", 16, Ui.TEXT, true));
-        card.addView(Ui.margin(ui.text("This app drives the root runner (or it lacks file access). Follow the Guide to start it.", 13, Ui.DIM, false), 0, ui.dp(4), 0, ui.dp(14)));
-        card.addView(ui.button("Open guide", Ui.PRIMARY, v -> { tab = GUIDE; render(); }));
+        card.addView(ui.text("The helper is not running", 16, Ui.TEXT, true));
+        card.addView(Ui.margin(ui.text("This app needs its helper to move big files. Start it from Home: it takes about 30 seconds.", 13, Ui.DIM, false), 0, ui.dp(4), 0, ui.dp(14)));
+        card.addView(ui.button("Show me how", Ui.PRIMARY, v -> { tab = HOME; render(); }));
         content.addView(card);
         return false;
     }
@@ -631,7 +1162,7 @@ public class MainActivity extends Activity {
                 busy = false;
                 setBusy(false);
                 consoleTitle.setText("Output - " + title + (r.timedOut ? " (timed out)" : r.code == 0 ? " (done)" : " (failed, exit " + r.code + ")"));
-                showOutput(r.out + (r.timedOut ? "\nTimed out waiting for the runner - is it running?" : ""));
+                showOutput(r.out + (r.timedOut ? "\nNo answer from the helper. If you just split the SD card this is normal: start the helper again. Otherwise check that it is running." : ""));
                 if (after != null) after.run();
             });
         });
@@ -682,7 +1213,7 @@ public class MainActivity extends Activity {
     private String label(String rel) { return Reminder.label(this, rel); }
 
     private Drawable appIcon(String rel) {
-        if (!rel.startsWith("Android/")) return null;
+        if (!rel.startsWith("Android/") && !rel.startsWith("private/")) return null;
         try {
             return getPackageManager().getApplicationIcon(rel.substring(rel.lastIndexOf('/') + 1));
         } catch (PackageManager.NameNotFoundException e) {
@@ -691,7 +1222,7 @@ public class MainActivity extends Activity {
     }
 
     private static boolean safe(String rel) {
-        return rel.matches("Android/(data|obb)/[A-Za-z0-9._]+") && !rel.contains("..");
+        return rel.matches("(Android/(data|obb)|private)/[A-Za-z0-9._]+") && !rel.contains("..");
     }
 
     private static long num(String s) {
