@@ -90,7 +90,7 @@ public final class Reminder {
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(haveSettings ? openSettings : openApp);
-        b.addAction(new Notification.Action.Builder(null, "Open Retroid Link", openApp).build());
+        b.addAction(new Notification.Action.Builder(null, "Open Retroid SD Link", openApp).build());
         return b.build();
     }
 

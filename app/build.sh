@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds app/build/RetroidLink.apk with plain javac + aapt2 + d8 (no Gradle). Needs the Android SDK.
+# Builds app/build/RetroidSDLink.apk with plain javac + aapt2 + d8 (no Gradle). Needs the Android SDK.
 set -euo pipefail
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}
@@ -17,5 +17,5 @@ javac --release 8 -Xlint:-options -cp "$JAR" -d build/classes $(find src build/g
 "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
 [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
   -alias retroidlink -dname "CN=RetroidLink" -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --out build/RetroidLink.apk build/aligned.apk
-echo "built app/build/RetroidLink.apk"
+"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --out build/RetroidSDLink.apk build/aligned.apk
+echo "built app/build/RetroidSDLink.apk"

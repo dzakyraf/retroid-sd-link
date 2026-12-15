@@ -5,7 +5,7 @@ approach works. For the short version see the [README](../README.md).
 
 - [Runner setup and usage](#prerequisites)
 - [Link2SD CLI, modes and limits](#link2sd-offload-internal-folders-to-the-sd-card)
-- [Retroid Link app internals](#retroid-link-on-device-app)
+- [Retroid SD Link app internals](#retroid-sd-link-on-device-app)
 - [Boot behaviour](#running-links-at-boot-one-tap-no-true-persistence)
 - [Research and findings](#how-it-works-research-and-findings)
 
@@ -119,14 +119,14 @@ deleting the internal copy**, then binds. Setting up a link needs the runner liv
   audit denials on the loop device that are allowed only in permissive mode. Don't flip the
   "Force SeLinux" toggle in Handheld Settings if you use image links.
 
-### Retroid Link: on-device app
+### Retroid SD Link: on-device app
 
-`app/` builds **Retroid Link**, an Android app that drives the same `link.sh` through the root
+`app/` builds **Retroid SD Link**, an Android app that drives the same `link.sh` through the root
 runner (it writes the `cmd` file and reads `output.log`, like `retroidRootRunner.sh` does).
 
 ```bash
 app/build.sh                                    # javac + aapt2 + d8, no Gradle; needs the Android SDK
-adb install -r app/build/RetroidLink.apk
+adb install -r app/build/RetroidSDLink.apk
 adb shell appops set dev.retroidlink MANAGE_EXTERNAL_STORAGE allow   # or use the Guide tab's button
 ```
 
@@ -141,7 +141,7 @@ adapts between the Retroid's landscape screen and portrait. To work on it withou
 start an emulator and run the canned-answer stand-in for the runner:
 
 ```bash
-adb install -r app/build/RetroidLink.apk
+adb install -r app/build/RetroidSDLink.apk
 adb push app/test/mock_runner.sh /data/local/tmp/
 adb shell appops set dev.retroidlink MANAGE_EXTERNAL_STORAGE allow
 adb shell 'nohup sh /data/local/tmp/mock_runner.sh >/dev/null 2>&1 &'

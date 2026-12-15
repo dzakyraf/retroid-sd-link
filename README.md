@@ -1,4 +1,4 @@
-# Retroid Link
+# Retroid SD Link
 
 **Use your SD card for game data on a stock Retroid. No root, no reformatting.**
 
@@ -12,7 +12,7 @@ Modern emulators and ports keep gigabytes of data in `Android/data` and `Android
 Android walls those folders off, so they can't be moved to an exfat SD card, and the usual advice
 is "root the device" or "format the card as internal storage and lose everything on it."
 
-Retroid Link does neither. It moves a game's data into an **ext4 image on your SD card** and
+Retroid SD Link does neither. It moves a game's data into an **ext4 image on your SD card** and
 mounts it back where the game expects it. The game never notices, and the rest of your card stays
 as it is.
 
@@ -48,9 +48,9 @@ Tested on a Retroid Pocket 6 and maybe work also in AYN
 
 No computer cable, `adb` or USB debugging needed on the Retroid.
 
-1. **Install the app.** Build `app/build/RetroidLink.apk` once with `app/build.sh` (needs the
+1. **Install the app.** Build `app/build/RetroidSDLink.apk` once with `app/build.sh` (needs the
    Android SDK), copy it to the Retroid, tap it, and allow installs from unknown sources.
-2. **Open Retroid Link.** It lands on the Guide. Tap **Grant** next to "All-files access", switch
+2. **Open Retroid SD Link.** It lands on the Guide. Tap **Grant** next to "All-files access", switch
    the toggle on, and press back. The app installs its own scripts.
 3. **Start the root runner.** Tap **Open Handheld Settings**, then **Advanced > Run script as
    Root** and pick `/sdcard/retroidRootRunner/entrypoint.sh`.
@@ -65,7 +65,7 @@ No computer cable, `adb` or USB debugging needed on the Retroid.
 > 1. **Settings > Handheld Settings > Advanced > Run script as Root**
 > 2. Pick `/sdcard/retroidRootRunner/entrypoint.sh` (re-links everything **and** starts the runner
 >    the app needs), or `boot.sh` (re-links and exits, leaving no root process running).
-> 3. Open Retroid Link and check the Links tab shows **MOUNTED** (or run **Verify all**).
+> 3. Open Retroid SD Link and check the Links tab shows **MOUNTED** (or run **Verify all**).
 >
 > **Skip it and the game starts with empty data.** It may re-download gigabytes into your
 > internal storage, and that link will refuse to mount until you move the new files out.
