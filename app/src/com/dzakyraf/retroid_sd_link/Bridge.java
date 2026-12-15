@@ -1,4 +1,4 @@
-package dev.retroidlink;
+package com.dzakyraf.retroid_sd_link;
 
 import java.io.File;
 import java.io.IOException;
@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 /** Talks to the root runner through its cmd / output.log files (same protocol as retroidRootRunner.sh). */
 final class Bridge {
-    static final File BASE = new File("/sdcard/retroidRootRunner");
+    static final File BASE = new File("/sdcard/retroid-sd-link");
     static final File LOG = new File(BASE, "output.log");
     private static final Pattern EXIT = Pattern.compile("=== exit (\\d+) ===");
 

@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Emulator-only stand-in for runner.sh: same cmd/output.log protocol, canned link.sh answers,
 # so the app UI can be exercised on an AVD without a Retroid. Run: adb shell sh /data/local/tmp/mock_runner.sh
-BASE=/sdcard/retroidRootRunner
+BASE=/sdcard/retroid-sd-link
 mkdir -p "$BASE"; echo $$ > "$BASE/runner.pid"; rm -f "$BASE/cmd" "$BASE/stop"
 while [ ! -f "$BASE/stop" ]; do
   if [ -f "$BASE/cmd" ]; then

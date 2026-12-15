@@ -50,7 +50,7 @@ No computer cable, `adb` or USB debugging needed on the Retroid.
 2. **Open Retroid SD Link.** It starts on **Home**, which shows the next step. Allow all-files
    access, switch the toggle on, and press back. The app installs its own scripts.
 3. **Start the root runner.** Home's next step takes you to **Handheld Settings > Advanced > Run
-   script as Root**; pick `/sdcard/retroidRootRunner/entrypoint.sh`.
+   script as Root**; pick `/sdcard/retroid-sd-link/entrypoint.sh`.
 4. Back in the app, open **Games** and tap a game to see how to move it.
 
 Tabs: **Home** (next step, storage meters), **Games** (biggest first, best way to move each),
@@ -64,7 +64,7 @@ Tabs: **Home** (next step, storage meters), **Games** (biggest first, best way t
 > re-apply them with one tap:
 >
 > 1. **Settings > Handheld Settings > Advanced > Run script as Root**
-> 2. Pick `/sdcard/retroidRootRunner/entrypoint.sh` (re-links everything **and** starts the runner
+> 2. Pick `/sdcard/retroid-sd-link/entrypoint.sh` (re-links everything **and** starts the runner
 >    the app needs), or `boot.sh` (re-links and exits, leaving no root process running).
 > 3. Open Retroid SD Link and check **More > Moved data** shows **MOUNTED** (or run **Verify all**).
 >

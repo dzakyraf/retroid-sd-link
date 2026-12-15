@@ -21,9 +21,9 @@ approach works. For the short version see the [README](../README.md).
 From the root of this repository:
 
 ```bash
-adb shell "mkdir -p /sdcard/retroidRootRunner" # Create a folder for application files
-adb push device_files/*.sh /sdcard/retroidRootRunner/ # Push the scripts to the device
-adb shell "chmod 755 /sdcard/retroidRootRunner/*.sh" # Set execute permissions
+adb shell "mkdir -p /sdcard/retroid-sd-link" # Create a folder for application files
+adb push device_files/*.sh /sdcard/retroid-sd-link/ # Push the scripts to the device
+adb shell "chmod 755 /sdcard/retroid-sd-link/*.sh" # Set execute permissions
 ```
 
 ## Usage
@@ -31,7 +31,7 @@ adb shell "chmod 755 /sdcard/retroidRootRunner/*.sh" # Set execute permissions
 ### 1. Spawn the runner via the entrypoint
 
 - Navigate to **Settings** ➡️ **Handheld Settings** ➡️ **Advanced** ➡️ **Run script as Root**
-- Browse to `/sdcard/retroidRootRunner/` and select `entrypoint.sh`
+- Browse to `/sdcard/retroid-sd-link/` and select `entrypoint.sh`
 
 ### 2. Send commands
 
@@ -127,7 +127,7 @@ runner (it writes the `cmd` file and reads `output.log`, like `retroidRootRunner
 ```bash
 app/build.sh                                    # javac + aapt2 + d8, no Gradle; needs the Android SDK
 adb install -r app/build/RetroidSDLink.apk
-adb shell appops set dev.retroidlink MANAGE_EXTERNAL_STORAGE allow   # or use the Guide tab's button
+adb shell appops set com.dzakyraf.retroid_sd_link MANAGE_EXTERNAL_STORAGE allow   # or use the Guide tab's button
 ```
 
 - **Links**: every link with its mount state; Verify all, Re-apply, Self-test, Restore, Unlink.
@@ -143,11 +143,11 @@ start an emulator and run the canned-answer stand-in for the runner:
 ```bash
 adb install -r app/build/RetroidSDLink.apk
 adb push app/test/mock_runner.sh /data/local/tmp/
-adb shell appops set dev.retroidlink MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set com.dzakyraf.retroid_sd_link MANAGE_EXTERNAL_STORAGE allow
 adb shell 'nohup sh /data/local/tmp/mock_runner.sh >/dev/null 2>&1 &'
 ```
 
-The app installs the bundled scripts into `/sdcard/retroidRootRunner` itself. It cannot gain
+The app installs the bundled scripts into `/sdcard/retroid-sd-link` itself. It cannot gain
 root on its own: the runner must be up (tap `entrypoint.sh` once per boot), and long
 operations can't be cancelled from the app. `link.sh verify|info|sizes` are the machine
 interfaces it uses.

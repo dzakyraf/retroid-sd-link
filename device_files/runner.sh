@@ -1,5 +1,5 @@
 #!/system/bin/sh
-BASE=/sdcard/retroidRootRunner
+BASE=/sdcard/retroid-sd-link
 mkdir -p "$BASE"
 echo $$ > "$BASE/runner.pid"
 echo "runner started $(date) pid $$" >> "$BASE/output.log"

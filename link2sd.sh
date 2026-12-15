@@ -15,4 +15,4 @@ cd "$(dirname "$0")"
 # A real 'add' copies GBs to exfat and takes minutes; don't let the poll loop time out.
 export RRUN_TIMEOUT="${RRUN_TIMEOUT:-21600}"
 # Quote each arg so folder names with spaces survive to the device shell.
-exec bash retroidRootRunner.sh "sh /sdcard/retroidRootRunner/link.sh $(printf '%q ' "$@")"
+exec bash retroidRootRunner.sh "sh /sdcard/retroid-sd-link/link.sh $(printf '%q ' "$@")"

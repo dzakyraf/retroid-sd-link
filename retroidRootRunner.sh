@@ -10,7 +10,7 @@
 
 set -uo pipefail
 
-BASE=/sdcard/retroidRootRunner
+BASE=/sdcard/retroid-sd-link
 POLL_INTERVAL="${RRUN_POLL_INTERVAL:-1}"   # seconds between checks
 MAX_WAIT="${RRUN_TIMEOUT:-60}"             # seconds before giving up
 

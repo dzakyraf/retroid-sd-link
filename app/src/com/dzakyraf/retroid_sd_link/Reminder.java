@@ -1,4 +1,4 @@
-package dev.retroidlink;
+package com.dzakyraf.retroid_sd_link;
 
 import android.app.Notification;
 import android.app.NotificationChannel;

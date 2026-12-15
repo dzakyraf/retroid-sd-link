@@ -1,4 +1,4 @@
-package dev.retroidlink;
+package com.dzakyraf.retroid_sd_link;
 
 import android.Manifest;
 import android.app.Activity;
@@ -44,9 +44,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String LINK = "sh /sdcard/retroidRootRunner/link.sh ";
+    private static final String LINK = "sh /sdcard/retroid-sd-link/link.sh ";
     private static final Pattern LIST_LINE = Pattern.compile("^(.+?)  \\[(ext4-image|plain)\\]  \\[(MOUNTED|not mounted)\\]$");
-    private static final String STORE = "sh /sdcard/retroidRootRunner/storage.sh ";
+    private static final String STORE = "sh /sdcard/retroid-sd-link/storage.sh ";
     private static final int HOME = 0, GAMES = 1, INSTALL = 2, SDCARD = 3, MORE = 4;   // main tabs
     private static final int LINKS = 0, OFFLOAD = 1, GUIDE = 2;                       // pages inside More
 
@@ -615,7 +615,7 @@ public class MainActivity extends Activity {
             content.addView(hero(Ui.WARN, "Step 2: Turn on the helper",
                     "Android does not let normal apps move game folders, but your Retroid has a built-in tool that can. "
                             + "You start it once, and again after every restart:\n\n"
-                            + "1. Tap Open Handheld Settings\n2. Advanced, then Run script as Root\n3. Pick /sdcard/retroidRootRunner/entrypoint.sh\n4. Come back here and tap Check again"
+                            + "1. Tap Open Handheld Settings\n2. Advanced, then Run script as Root\n3. Pick /sdcard/retroid-sd-link/entrypoint.sh\n4. Come back here and tap Check again"
                             + (hasLinks ? "\n\nGames you moved to the SD card stay empty until you do this." : ""),
                     "Open Handheld Settings", this::openHandheldSettings, "Check again", this::refresh));
         } else if (sd == null) {
@@ -1077,7 +1077,7 @@ public class MainActivity extends Activity {
                     }
                 })));
         boot.addView(step(2, "Advanced > Run script as Root", null));
-        boot.addView(step(3, "Pick /sdcard/retroidRootRunner/entrypoint.sh\nThis re-links everything and starts the runner this app needs.", null));
+        boot.addView(step(3, "Pick /sdcard/retroid-sd-link/entrypoint.sh\nThis re-links everything and starts the runner this app needs.", null));
         boot.addView(step(4, "Come back, check Links, run Verify all", null));
         content.addView(Ui.margin(boot, 0, 0, 0, ui.dp(12)));
 

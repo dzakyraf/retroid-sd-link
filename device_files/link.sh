@@ -21,13 +21,15 @@
 #   link.sh info / sizes       machine-readable status and Android/{data,obb} sizes (for the app)
 
 set -u
-BASE=/sdcard/retroidRootRunner
+BASE=/sdcard/retroid-sd-link
 CONF="$BASE/links.conf"
+# Older versions kept everything in /sdcard/retroidRootRunner; carry the link list over once.
+[ -f "$CONF" ] || { [ -f /sdcard/retroidRootRunner/links.conf ] && cp /sdcard/retroidRootRunner/links.conf "$CONF"; }
 INT_ROOT=/data/media/0
 LINKDIR=retroidLink
 IMGDIR=rl                              # short name: toybox losetup has a 64-byte path limit
 PRIVDIR=p                              # images for private/<pkg> links (shorter still, same limit)
-SELF_PKG=dev.retroidlink               # never offload the manager app's own private data
+SELF_PKG=com.dzakyraf.retroid_sd_link               # never offload the manager app's own private data
 IMG_MNT=/data/local/tmp/rl
 
 log() { echo "[link] $*"; }

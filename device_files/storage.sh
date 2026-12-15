@@ -10,7 +10,7 @@
 #   storage.sh install <internal|uuid> <file.apk>...   one file, or several splits of one app
 
 set -u
-SELF_PKG=dev.retroidlink
+SELF_PKG=com.dzakyraf.retroid_sd_link
 
 die() { echo "FAIL $*"; exit 1; }
 nice() { [ "$1" = internal ] && echo "internal storage" || echo "the SD card"; }
