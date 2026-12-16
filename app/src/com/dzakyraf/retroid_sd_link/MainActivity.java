@@ -19,6 +19,7 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.SeekBar;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -962,24 +963,66 @@ public class MainActivity extends Activity {
     }
 
     private void partitionDialog() {
-        final String[] labels = {"Mostly games: 25% for files, 75% for games", "Half and half (good for most people)", "Mostly files: 75% for files, 25% for games"};
+        final String[] labels = {"Mostly games: 25% for files, 75% for games", "Half and half (good for most people)", "Mostly files: 75% for files, 25% for games", "Choose my own split..."};
         final int[] pct = {25, 50, 75};
         AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("How should the card be split?")
-                .setItems(labels, (dlg, i) -> confirm("Erase the SD card?",
-                        "Everything on the SD card is deleted, including ROMs, and any links to it stop working. "
-                                + "The card is split " + pct[i] + "% normal / " + (100 - pct[i]) + "% apps.\n\n"
-                                + "The game part is encrypted and tied to this device: a card reader or another device cannot read it. "
-                                + "To undo this later you must erase the card again.\n\n"
-                                + "Android stops the helper while it does this. That is normal: afterwards start it again (Home shows how).",
-                        "Erase and split", true, () -> exec("Set up SD card", STORE + "partition " + pct[i], 120, () -> {
-                            toast("Done. Start the helper again to see your card.");
-                            refresh(true);
-                        })))
+                .setItems(labels, (dlg, i) -> { if (i < pct.length) confirmSplit(pct[i]); else customSplit(); })
                 .setNegativeButton("Cancel", null).create();
         d.show();
         d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
         d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    /** Slider from 10% to 90% (what `sm partition mixed` accepts) with the resulting sizes. */
+    private void customSplit() {
+        final long kb = disks.isEmpty() ? 0 : num(disks.get(0)[1]);
+        final SeekBar bar = new SeekBar(this);
+        bar.setMax(80);
+        bar.setProgress(40);
+        final TextView info = ui.text("", 15, Ui.TEXT, true);
+        final Runnable show = () -> {
+            int p = bar.getProgress() + 10;
+            info.setText("Files part (ROMs, a PC can read it): " + p + "%" + (kb > 0 ? "  ~" + size(kb * p / 100) : "")
+                    + "\nGame part (encrypted, for games): " + (100 - p) + "%" + (kb > 0 ? "  ~" + size(kb * (100 - p) / 100) : ""));
+        };
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) { show.run(); }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        show.run();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), 0);
+        box.addView(info);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        bar.setThumbTintList(ColorStateList.valueOf(Ui.ACCENT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.DIM));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.topMargin = ui.dp(16);
+        box.addView(bar, bp);
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Choose the split")
+                .setView(box)
+                .setPositiveButton("Next", (dlg, w) -> confirmSplit(bar.getProgress() + 10))
+                .setNegativeButton("Cancel", null).create();
+        d.show();
+        d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    private void confirmSplit(int p) {
+        confirm("Erase the SD card?",
+                "Everything on the SD card is deleted, including ROMs, and any links to it stop working. "
+                        + "The card is split " + p + "% files / " + (100 - p) + "% games.\n\n"
+                        + "The game part is encrypted and tied to this device: a card reader or another device cannot read it. "
+                        + "To undo this later you must erase the card again.\n\n"
+                        + "Android stops the helper while it does this. That is normal: afterwards start it again (Home shows how).",
+                "Erase and split", true, () -> exec("Set up SD card", STORE + "partition " + p, 120, () -> {
+                    toast("Done. Start the helper again to see your card.");
+                    refresh(true);
+                }));
     }
 
     // ---------- folder picker ----------
