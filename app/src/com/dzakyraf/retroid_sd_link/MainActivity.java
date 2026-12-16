@@ -1013,6 +1013,13 @@ public class MainActivity extends Activity {
     }
 
     private void confirmSplit(int p) {
+        if (!links.isEmpty()) {
+            confirm("Move your linked folders back first",
+                    "Some games still have data linked to the SD card, and that keeps the card busy so it cannot be split. "
+                            + "Open More > Moved data and tap Restore to internal on each one, then try again.",
+                    "OK", false, () -> { });
+            return;
+        }
         confirm("Erase the SD card?",
                 "Everything on the SD card is deleted, including ROMs, and any links to it stop working. "
                         + "The card is split " + p + "% files / " + (100 - p) + "% games.\n\n"

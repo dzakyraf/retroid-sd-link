@@ -56,6 +56,10 @@ cmd_partition() {
   [ -n "$disk" ] || die "no SD card found"
   # Wiping the card would orphan every app on it.
   cmd_apps | grep -v '|internal|' | grep -q . && die "move all apps back to internal storage first"
+  # A mounted link image keeps the card busy: the unmount fails and the split is left half done.
+  grep -q . /sdcard/retroid-sd-link/links.conf 2>/dev/null && die "restore your linked folders to internal storage first (More > Moved data > Restore to internal)"
+  # After a failed split vold forgets the card but the kernel keeps it mounted, which blocks the next split.
+  sm list-volumes all 2>/dev/null | grep '^public:' | grep -qv ' mounted' && for m in /mnt/media_rw/*; do umount -l "$m" 2>/dev/null; done
   echo "partitioning $disk: $pct% normal, rest for apps (the card is erased)"
   sm set-force-adoptable true
   sm partition "$disk" mixed "$pct" || die "sm partition failed"
