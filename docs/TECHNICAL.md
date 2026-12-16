@@ -189,6 +189,16 @@ game: move whole game via `pm move-package`, or move only its `Android/data|obb`
 (the original Moved data / Pick a folder / Setup help pages). Wording avoids terms like mount, link and
 partition on the first screens on purpose.
 
+### Battery & Perf
+
+- `device_files/tune.sh` (status, set, bgstate, bg, compile, apply) backs the Battery tab: Doze via `cmd deviceidle`,
+  the two Wi-Fi settings via `settings put global`, per-app background blocking via `cmd appops ... RUN_ANY_IN_BACKGROUND`,
+  and `cmd package compile -m speed-profile`. `apply` re-enables Doze from `sleepsaver.conf` after a boot.
+- `device_files/sleepsaver.sh` waits on the `screen_toggled` event-log line (one blocking `logcat -b events`). A 20 s tick
+  compares `/proc/uptime` (boottime, so it keeps counting in suspend) with the screen-off time and then runs
+  `svc wifi disable` / `cmd bluetooth_manager disable`, remembering what it turned off so wake restores only that.
+  `entrypoint.sh` starts it with the same pid check as the runner; its settings are `sleepsaver.conf`, written by the app.
+
 ### Apps on the SD card (adoptable storage)
 
 The Games, Install and SD card tabs drive `device_files/storage.sh` through the same runner. It uses Android's own adoptable

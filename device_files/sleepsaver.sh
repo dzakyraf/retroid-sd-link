@@ -26,6 +26,7 @@ watch() {
   done
 }
 
+sh "$BASE/tune.sh" apply   # Doze resets at boot
 echo $$ > "$BASE/sleepsaver.pid"
 rm -f $ST.off $ST.did
 ( while true; do watch; sleep 5; done ) &

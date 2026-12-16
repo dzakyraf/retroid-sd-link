@@ -48,7 +48,8 @@ public class MainActivity extends Activity {
     private static final String LINK = "sh /sdcard/retroid-sd-link/link.sh ";
     private static final Pattern LIST_LINE = Pattern.compile("^(.+?)  \\[(ext4-image|plain)\\]  \\[(MOUNTED|not mounted)\\]$");
     private static final String STORE = "sh /sdcard/retroid-sd-link/storage.sh ";
-    private static final int HOME = 0, GAMES = 1, INSTALL = 2, SDCARD = 3, MORE = 4;   // main tabs
+    private static final String TUNE = "sh /sdcard/retroid-sd-link/tune.sh ";
+    private static final int HOME = 0, GAMES = 1, INSTALL = 2, SDCARD = 3, BATTERY = 4, MORE = 5;   // main tabs
     private static final int LINKS = 0, OFFLOAD = 1, GUIDE = 2;                       // pages inside More
 
     private final ExecutorService ex = Executors.newSingleThreadExecutor();
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
     private List<String[]> privateRows = new ArrayList<>();    // unlinked app-private data (private/<pkg>)
     private final Set<String> existing = new HashSet<>();      // every Android/{data,obb}/<pkg> dir that exists
     private final List<String[]> vols = new ArrayList<>();      // kind, uuid, state, size_kb, free_kb
+    private final Map<String, String> tune = new HashMap<>();   // tune.sh status: doze, wifi_wakeup, wifi_prompt
     private final List<String[]> disks = new ArrayList<>();     // id, size_kb (SD cards that can be split)
     private List<String[]> appRows;                             // pkg, location (internal|uuid), kb, fixed ("" or "fixed" = cannot be moved); null = not scanned
     private List<File> apkFiles;                                // null = not scanned
@@ -72,7 +74,7 @@ public class MainActivity extends Activity {
     private LinearLayout content, consoleCard;
     private TextView consoleTitle, console;
     private ProgressBar progress;
-    private final View[] navs = new View[5];
+    private final View[] navs = new View[6];
 
     @Override
     protected void onCreate(Bundle b) {
@@ -151,9 +153,9 @@ public class MainActivity extends Activity {
         rail.setBackgroundColor(Ui.SURFACE);
         rail.setPadding(0, ui.dp(16), 0, ui.dp(16));
 
-        int[] icons = {R.drawable.ic_home, R.drawable.ic_apps, R.drawable.ic_download, R.drawable.ic_sd, R.drawable.ic_guide};
-        String[] names = {"Home", "Games", "Install", "SD card", "More"};
-        for (int i = 0; i < 5; i++) {
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_apps, R.drawable.ic_download, R.drawable.ic_sd, R.drawable.ic_battery, R.drawable.ic_guide};
+        String[] names = {"Home", "Games", "Install", "SD card", "Battery", "More"};
+        for (int i = 0; i < 6; i++) {
             final int t = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
@@ -171,7 +173,7 @@ public class MainActivity extends Activity {
     }
 
     private void styleNav() {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             boolean sel = i == tab;
             Object[] parts = (Object[]) navs[i].getTag();
             ((android.widget.ImageView) parts[0]).setColorFilter(sel ? Ui.ACCENT : Ui.DIM);
@@ -204,11 +206,16 @@ public class MainActivity extends Activity {
             links.clear();
             vols.clear();
             disks.clear();
+            tune.clear();
             if (runnerOn) {
                 for (String l : Bridge.run(STORE + "volumes", 20, null).out.split("\n")) {
                     String[] p = l.trim().split("\\|");
                     if (p.length == 6 && p[0].equals("VOL")) vols.add(new String[]{p[1], p[2], p[3], p[4], p[5]});
                     else if (p.length == 3 && p[0].equals("DISK")) disks.add(new String[]{p[1], p[2]});
+                }
+                for (String l : Bridge.run(TUNE + "status", 20, null).out.split("\n")) {
+                    String[] p = l.trim().split("\\|");
+                    if (p.length == 3 && p[0].equals("T")) tune.put(p[1], p[2]);
                 }
                 for (String l : Bridge.run(LINK + "info", 20, null).out.split("\n")) {
                     String[] p = l.trim().split("\\|", 3);
@@ -230,6 +237,7 @@ public class MainActivity extends Activity {
         else if (tab == GAMES) renderGames();
         else if (tab == INSTALL) renderInstall();
         else if (tab == SDCARD) renderSdCard();
+        else if (tab == BATTERY) renderBattery();
         else if (moreSub == LINKS) renderLinks();
         else if (moreSub == OFFLOAD) renderOffload();
         else renderGuide();
@@ -1120,25 +1128,6 @@ public class MainActivity extends Activity {
         status.addView(statusRow(runnerOn && mountedCount() == links.size(), "Links mounted: " + mountedCount() + " of " + links.size(), null, null));
         content.addView(Ui.margin(status, 0, 0, 0, ui.dp(12)));
 
-        boolean ssOn = "1".equals(ssGet("enabled", "0"));
-        String ssDelay = ssGet("delay", "10");
-        boolean ssBt = !"0".equals(ssGet("bluetooth", "1"));
-        LinearLayout save = ui.card();
-        save.addView(ui.text("Save battery while asleep", 15, Ui.TEXT, true));
-        save.addView(Ui.margin(ui.text("When the screen has been off for a while, Wi-Fi and Bluetooth turn off. They turn back on when you wake the device. "
-                + "Downloads and notifications wait while it sleeps. Nothing happens while charging or playing audio. "
-                + "It starts with entrypoint.sh after every boot.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
-        LinearLayout sr = row();
-        sr.addView(ui.button(ssOn ? "On (tap to turn off)" : "Turn on", ssOn ? Ui.SECONDARY : Ui.PRIMARY, v -> { ssSet("enabled", ssOn ? "0" : "1"); render(); }));
-        sr.addView(Ui.margin(ui.button(ssBt ? "Bluetooth too: yes" : "Bluetooth too: no", Ui.SECONDARY, v -> { ssSet("bluetooth", ssBt ? "0" : "1"); render(); }), ui.dp(8), 0, 0, 0));
-        save.addView(Ui.margin(ui.hscroll(sr), 0, ui.dp(10), 0, 0));
-        save.addView(Ui.margin(ui.text("Turn off after the screen has been off for", 12, Ui.DIM, true), 0, ui.dp(10), 0, 0));
-        LinearLayout dr = row();
-        for (String m : new String[]{"5", "10", "20", "30"})
-            dr.addView(Ui.margin(ui.button(m + " min", m.equals(ssDelay) ? Ui.PRIMARY : Ui.SECONDARY, v -> { ssSet("delay", m); render(); }), 0, 0, ui.dp(8), 0));
-        save.addView(Ui.margin(ui.hscroll(dr), 0, ui.dp(6), 0, 0));
-        content.addView(Ui.margin(save, 0, 0, 0, ui.dp(12)));
-
         LinearLayout boot = ui.card();
         boot.addView(ui.text("After every boot", 15, Ui.TEXT, true));
         boot.addView(step(1, "Open Handheld Settings",
@@ -1204,6 +1193,132 @@ public class MainActivity extends Activity {
         if (action != null) body.addView(Ui.margin(action, 0, ui.dp(8), 0, 0));
         r.addView(body, Ui.margin(new LinearLayout.LayoutParams(0, -2, 1), ui.dp(12), ui.dp(4), 0, 0));
         return r;
+    }
+
+    // ---------- Battery & Perf ----------
+
+    private void renderBattery() {
+        header("Battery & Perf", "Save power and speed things up");
+        if (!runnerNeeded()) return;
+        content.addView(Ui.margin(sleepSaverCard(), 0, 0, 0, ui.dp(12)));
+
+        LinearLayout sw = ui.card();
+        sw.addView(ui.text("Power settings", 15, Ui.TEXT, true));
+        boolean doze = "1".equals(tune.get("doze"));
+        sw.addView(toggleRow("Deep sleep when idle (Doze)",
+                "Recommended on. Lets Android sleep deeply when the device is idle and unplugged. Background downloads and alarms can be delayed. Put back on after every boot tap.",
+                doze, v -> { ssSet("doze", doze ? "0" : "1"); setTune("doze", !doze); }));
+        boolean wake = "1".equals(tune.get("wifi_wakeup"));
+        sw.addView(toggleRow("Turn Wi-Fi on near saved networks",
+                "Recommended off. Android switches Wi-Fi back on by itself, which undoes the sleep saver and keeps scanning.",
+                wake, v -> setTune("wifi_wakeup", !wake)));
+        boolean prompt = "1".equals(tune.get("wifi_prompt"));
+        sw.addView(toggleRow("Open Wi-Fi notifications",
+                "Recommended off. Stops the background search for open networks. A small saving.",
+                prompt, v -> setTune("wifi_prompt", !prompt)));
+        content.addView(Ui.margin(sw, 0, 0, 0, ui.dp(12)));
+
+        LinearLayout apps = ui.card();
+        apps.addView(ui.text("Apps", 15, Ui.TEXT, true));
+        apps.addView(Ui.margin(ui.text("Stop chosen apps from running in the background. They still work when you open them, but sync and notifications from them stop.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+        apps.addView(Ui.margin(ui.button("Choose apps to block in the background", Ui.SECONDARY, v -> blockAppsDialog()), 0, ui.dp(10), 0, 0));
+        apps.addView(Ui.margin(ui.text("Pre-compile a game so it starts faster. It uses some storage and can take a minute or more.", 13, Ui.DIM, false), 0, ui.dp(16), 0, 0));
+        apps.addView(Ui.margin(ui.button("Speed up an app's launch", Ui.SECONDARY, v -> compileDialog()), 0, ui.dp(10), 0, 0));
+        content.addView(apps);
+    }
+
+    private View toggleRow(String title, String desc, boolean on, View.OnClickListener l) {
+        LinearLayout r = new LinearLayout(this);
+        r.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.addView(ui.text(title, 14, Ui.TEXT, true));
+        t.addView(Ui.margin(ui.text(desc, 12, Ui.DIM, false), 0, ui.dp(2), 0, 0));
+        r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(ui.button(on ? "On" : "Off", on ? Ui.PRIMARY : Ui.SECONDARY, l), Ui.margin(Ui.lp(ui.dp(84), -2), ui.dp(12), 0, 0, 0));
+        return Ui.margin(r, 0, ui.dp(12), 0, 0);
+    }
+
+    private void setTune(String key, boolean on) {
+        exec("Battery setting", TUNE + "set " + key + " " + (on ? 1 : 0), 30, () -> refresh());
+    }
+
+    private String appName(String pkg) { return label("Android/data/" + pkg); }
+
+    /** Third-party apps as {pkg, name, state} from tune.sh bgstate, sorted by name. */
+    private void loadApps(java.util.function.Consumer<List<String[]>> done) {
+        setBusy(true);
+        ex.execute(() -> {
+            List<String[]> rows = new ArrayList<>();
+            for (String l : Bridge.run(TUNE + "bgstate", 90, null).out.split("\n")) {
+                String[] p = l.trim().split("\\|");
+                if (p.length == 3 && p[0].equals("BG")) rows.add(new String[]{p[1], appName(p[1]), p[2]});
+            }
+            rows.sort((a, b) -> a[1].compareToIgnoreCase(b[1]));
+            ui(() -> {
+                if (!busy) setBusy(false);
+                if (rows.isEmpty()) toast("No apps found. Is the helper running?");
+                else done.accept(rows);
+            });
+        });
+    }
+
+    private void blockAppsDialog() {
+        loadApps(rows -> {
+            final String[] names = new String[rows.size()];
+            final boolean[] on = new boolean[rows.size()], was = new boolean[rows.size()];
+            for (int i = 0; i < names.length; i++) { names[i] = rows.get(i)[1]; on[i] = was[i] = rows.get(i)[2].equals("ignore"); }
+            AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Block in the background (ticked = blocked)")
+                    .setMultiChoiceItems(names, on, (dlg, i, c) -> on[i] = c)
+                    .setPositiveButton("Apply", (dlg, w) -> {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < on.length; i++)
+                            if (on[i] != was[i]) sb.append(TUNE).append("bg ").append(rows.get(i)[0]).append(on[i] ? " block; " : " allow; ");
+                        if (sb.length() == 0) toast("Nothing changed");
+                        else exec("Background apps", sb.toString(), 120, null);
+                    })
+                    .setNegativeButton("Cancel", null).create();
+            d.show();
+            d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+            d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+        });
+    }
+
+    private void compileDialog() {
+        loadApps(rows -> {
+            final String[] names = new String[rows.size()];
+            for (int i = 0; i < names.length; i++) names[i] = rows.get(i)[1];
+            AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Speed up which app?")
+                    .setItems(names, (dlg, i) -> exec("Optimize " + names[i], TUNE + "compile " + rows.get(i)[0], 900, null))
+                    .setNegativeButton("Cancel", null).create();
+            d.show();
+            d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
+            d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+        });
+    }
+
+    private LinearLayout sleepSaverCard() {
+        boolean ssOn = "1".equals(ssGet("enabled", "0"));
+        String ssDelay = ssGet("delay", "10");
+        boolean ssBt = !"0".equals(ssGet("bluetooth", "1"));
+        LinearLayout save = ui.card();
+        save.addView(ui.text("Save battery while asleep", 15, Ui.TEXT, true));
+        save.addView(Ui.margin(ui.text("When the screen has been off for a while, Wi-Fi and Bluetooth turn off. They turn back on when you wake the device. "
+                + "Downloads and notifications wait while it sleeps. Nothing happens while charging or playing audio. "
+                + "It starts with entrypoint.sh after every boot.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+        LinearLayout sr = row();
+        sr.addView(ui.button(ssOn ? "On (tap to turn off)" : "Turn on", ssOn ? Ui.SECONDARY : Ui.PRIMARY, v -> { ssSet("enabled", ssOn ? "0" : "1"); render(); }));
+        sr.addView(Ui.margin(ui.button(ssBt ? "Bluetooth too: yes" : "Bluetooth too: no", Ui.SECONDARY, v -> { ssSet("bluetooth", ssBt ? "0" : "1"); render(); }), ui.dp(8), 0, 0, 0));
+        save.addView(Ui.margin(ui.hscroll(sr), 0, ui.dp(10), 0, 0));
+        save.addView(Ui.margin(ui.text("Turn off after the screen has been off for", 12, Ui.DIM, true), 0, ui.dp(10), 0, 0));
+        LinearLayout dr = row();
+        for (String m : new String[]{"5", "10", "20", "30"})
+            dr.addView(Ui.margin(ui.button(m + " min", m.equals(ssDelay) ? Ui.PRIMARY : Ui.SECONDARY, v -> { ssSet("delay", m); render(); }), 0, 0, ui.dp(8), 0));
+        save.addView(Ui.margin(ui.hscroll(dr), 0, ui.dp(6), 0, 0));
+        return save;
     }
 
     // ---------- helpers ----------
@@ -1273,7 +1388,7 @@ public class MainActivity extends Activity {
 
     private void ssSet(String key, String val) {
         java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
-        for (String k : new String[]{"enabled", "delay", "bluetooth", "skip_charging"}) m.put(k, ssGet(k, k.equals("enabled") ? "0" : k.equals("delay") ? "10" : "1"));
+        for (String k : new String[]{"enabled", "delay", "bluetooth", "skip_charging", "doze"}) m.put(k, ssGet(k, k.equals("enabled") || k.equals("doze") ? "0" : k.equals("delay") ? "10" : "1"));
         m.put(key, val);
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, String> e : m.entrySet()) sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
