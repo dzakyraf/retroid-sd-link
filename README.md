@@ -38,6 +38,11 @@ Tested on a Retroid Pocket 6 and maybe work also in AYN
   marks games Android can't move as "(can't be moved)". Not risk-free: it runs as root, a link not
   mounted after a reboot makes a game start with empty data, and splitting the card wipes it.
   Back up first.
+- **Save battery while asleep.** Off by default; turn it on in More > Setup help. After the screen has been
+  off for 5-30 minutes, Wi-Fi and Bluetooth turn off, and they turn back on when you wake the device.
+  It does nothing while charging or playing audio, and restores only what it switched off. It runs with
+  the helper, so it needs the `entrypoint.sh` tap after each boot. Downloads, cloud saves and
+  notifications wait while the device sleeps.
 - **Status and recovery.** Every link shows MOUNTED or NOT MOUNTED, with Verify all, Restore and
   Unlink. A boot reminder notification and a guided setup tell you what to tap next.
 

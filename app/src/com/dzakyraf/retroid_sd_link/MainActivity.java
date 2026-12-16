@@ -193,6 +193,10 @@ public class MainActivity extends Activity {
             return;
         }
         installScripts();
+        if (content.getChildCount() == 0) { // first open: don't sit blank while the helper is checked
+            content.addView(ui.text("Checking your setup...", 18, Ui.DIM, true));
+            setBusy(true);
+        }
         ex.execute(() -> {
             Bridge.Result ping = Bridge.run("echo pong", 4, null);
             runnerOn = ping.code == 0 && ping.out.contains("pong");
@@ -215,7 +219,7 @@ public class MainActivity extends Activity {
                     if (m.matches()) links.add(new String[]{m.group(1), m.group(2), m.group(3)});
                 }
             }
-            ui(this::render);
+            ui(() -> { if (!busy) setBusy(false); render(); });
         });
     }
 
@@ -1116,6 +1120,25 @@ public class MainActivity extends Activity {
         status.addView(statusRow(runnerOn && mountedCount() == links.size(), "Links mounted: " + mountedCount() + " of " + links.size(), null, null));
         content.addView(Ui.margin(status, 0, 0, 0, ui.dp(12)));
 
+        boolean ssOn = "1".equals(ssGet("enabled", "0"));
+        String ssDelay = ssGet("delay", "10");
+        boolean ssBt = !"0".equals(ssGet("bluetooth", "1"));
+        LinearLayout save = ui.card();
+        save.addView(ui.text("Save battery while asleep", 15, Ui.TEXT, true));
+        save.addView(Ui.margin(ui.text("When the screen has been off for a while, Wi-Fi and Bluetooth turn off. They turn back on when you wake the device. "
+                + "Downloads and notifications wait while it sleeps. Nothing happens while charging or playing audio. "
+                + "It starts with entrypoint.sh after every boot.", 13, Ui.DIM, false), 0, ui.dp(4), 0, 0));
+        LinearLayout sr = row();
+        sr.addView(ui.button(ssOn ? "On (tap to turn off)" : "Turn on", ssOn ? Ui.SECONDARY : Ui.PRIMARY, v -> { ssSet("enabled", ssOn ? "0" : "1"); render(); }));
+        sr.addView(Ui.margin(ui.button(ssBt ? "Bluetooth too: yes" : "Bluetooth too: no", Ui.SECONDARY, v -> { ssSet("bluetooth", ssBt ? "0" : "1"); render(); }), ui.dp(8), 0, 0, 0));
+        save.addView(Ui.margin(ui.hscroll(sr), 0, ui.dp(10), 0, 0));
+        save.addView(Ui.margin(ui.text("Turn off after the screen has been off for", 12, Ui.DIM, true), 0, ui.dp(10), 0, 0));
+        LinearLayout dr = row();
+        for (String m : new String[]{"5", "10", "20", "30"})
+            dr.addView(Ui.margin(ui.button(m + " min", m.equals(ssDelay) ? Ui.PRIMARY : Ui.SECONDARY, v -> { ssSet("delay", m); render(); }), 0, 0, ui.dp(8), 0));
+        save.addView(Ui.margin(ui.hscroll(dr), 0, ui.dp(6), 0, 0));
+        content.addView(Ui.margin(save, 0, 0, 0, ui.dp(12)));
+
         LinearLayout boot = ui.card();
         boot.addView(ui.text("After every boot", 15, Ui.TEXT, true));
         boot.addView(step(1, "Open Handheld Settings",
@@ -1237,6 +1260,28 @@ public class MainActivity extends Activity {
         d.getWindow().setBackgroundDrawable(ui.shape(Ui.SURFACE, 20, Ui.STROKE, 1));
         d.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(danger ? Ui.BAD : Ui.ACCENT);
         d.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Ui.DIM);
+    }
+
+    // sleepsaver.conf is a tiny key=value file that sleepsaver.sh re-reads every few seconds.
+    private String ssGet(String key, String def) {
+        try {
+            for (String l : Files.readAllLines(new File(Bridge.BASE, "sleepsaver.conf").toPath()))
+                if (l.startsWith(key + "=")) def = l.substring(key.length() + 1).trim();
+        } catch (IOException ignored) { }
+        return def;
+    }
+
+    private void ssSet(String key, String val) {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        for (String k : new String[]{"enabled", "delay", "bluetooth", "skip_charging"}) m.put(k, ssGet(k, k.equals("enabled") ? "0" : k.equals("delay") ? "10" : "1"));
+        m.put(key, val);
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, String> e : m.entrySet()) sb.append(e.getKey()).append('=').append(e.getValue()).append('\n');
+        try {
+            Files.write(new File(Bridge.BASE, "sleepsaver.conf").toPath(), sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            toast("Could not save: " + e.getMessage());
+        }
     }
 
     private void installScripts() {
