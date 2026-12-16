@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private final Map<String, PackageInfo> apkInfo = new HashMap<>();
     private String browse;                                     // folder picker: null = closed, "" = /sdcard
     private volatile boolean busy;
+    private String runTitle = "";                                 // title of the running exec, shown above its progress
     private boolean runnerOn;
     private int tab = HOME;
     private int moreSub = LINKS;
@@ -92,8 +93,10 @@ public class MainActivity extends Activity {
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setIndeterminateTintList(ColorStateList.valueOf(Ui.ACCENT));
+        progress.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.ACCENT_DIM));
         progress.setVisibility(View.INVISIBLE);
-        main.addView(progress, Ui.lp(-1, ui.dp(3)));
+        main.addView(progress, Ui.lp(-1, ui.dp(5)));
 
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -1333,7 +1336,10 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void setBusy(boolean on) { progress.setVisibility(on ? View.VISIBLE : View.INVISIBLE); }
+    private void setBusy(boolean on) {
+        progress.setIndeterminate(true);   // back to the spinner look until a PROGRESS line arrives
+        progress.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+    }
 
     /** Runs a root command, streaming its output into the console card. */
     private void exec(String title, String cmd, int timeoutSec, Runnable after) {
@@ -1342,6 +1348,7 @@ public class MainActivity extends Activity {
         setBusy(true);
         consoleCard.setVisibility(View.VISIBLE);
         console.setVisibility(View.VISIBLE);
+        runTitle = title;
         consoleTitle.setText("Output - " + title + " (running)");
         console.setText("");
         ex.execute(() -> {
@@ -1358,13 +1365,26 @@ public class MainActivity extends Activity {
 
     private void showOutput(String s) {
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        long done = -1, total = 0;
         for (String line : s.split("\n", -1)) {
+            if (line.startsWith("PROGRESS|")) {   // PROGRESS|<done kb>|<total kb> from link.sh / storage.sh
+                String[] p = line.trim().split("\\|");
+                if (p.length == 3) { done = num(p[1]); total = num(p[2]); }
+                continue;
+            }
             int start = sb.length();
             sb.append(line).append('\n');
             int c = line.startsWith("OK") ? Ui.OK : line.startsWith("FAIL") || line.contains("ERROR") ? Ui.BAD : 0;
             if (c != 0) sb.setSpan(new android.text.style.ForegroundColorSpan(c), start, sb.length(), 0);
         }
         console.setText(sb);
+        if (busy && done >= 0 && total > 0) {
+            int pct = (int) Math.min(100, done * 100 / total);
+            progress.setIndeterminate(false);
+            progress.setMax(100);
+            progress.setProgress(pct);
+            consoleTitle.setText("Output - " + runTitle + " (running) - " + pct + "%  " + size(done) + " of " + size(total));
+        }
     }
 
     private void confirm(String title, String msg, String ok, boolean danger, Runnable action) {

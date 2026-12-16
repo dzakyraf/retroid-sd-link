@@ -80,7 +80,20 @@ cmd_move() {
   [ "$target" != internal ] && [ -n "$apk" ] && is_incfs "${apk%/*}" && die "$pkg was installed in a way Android cannot move (Play Store style). Reinstall it from an APK file to put it on the SD card."
   am force-stop "$pkg"
   echo "moving $pkg to $(nice "$target") (large apps take many minutes, keep the screen on)"
-  out=$(pm move-package "$pkg" "$target" 2>&1)
+  # pm move-package prints nothing while it copies, so compare what has arrived at the destination with
+  # the size of the code + data being moved and print PROGRESS|<done kb>|<total kb> for the app's bar.
+  codedir=${apk%/*}; datadir=/data/user/0/$pkg
+  total=$(du -sk "$codedir" "$datadir" 2>/dev/null | awk '{t+=$1} END{print t+0}'); [ "$total" -gt 0 ] || total=1
+  if [ "$target" = internal ]; then dest="/data/app/*/$pkg-* /data/user/0/$pkg"
+  else dest="/mnt/expand/$target/app/*/$pkg-* /mnt/expand/$target/user/0/$pkg"; fi
+  res=/data/local/tmp/move.$$
+  rm -f "$res"; ( pm move-package "$pkg" "$target" > "$res" 2>&1; echo done >> "$res" ) &
+  while ! grep -q '^done$' "$res" 2>/dev/null; do
+    d=$(du -sk $dest 2>/dev/null | awk '{t+=$1} END{print t+0}'); [ "$d" -le "$total" ] || d=$total
+    echo "PROGRESS|$d|$total"
+    sleep 3
+  done
+  out=$(grep -v '^done$' "$res"); rm -f "$res"
   case "$out" in
     Success*) echo "OK   $pkg is now on $(nice "$target")" ;;
     *"-6"*) die "$pkg cannot be moved (Android refuses this install layout)" ;;

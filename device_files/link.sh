@@ -146,6 +146,20 @@ ensure_app_dir() {
   return 0
 }
 
+# copy_progress <src dir> <dst dir> <cp flags>: copy the contents and print PROGRESS|<done kb>|<total kb> every 2 s
+# (the app turns those lines into a progress bar; destination size is read with du while cp runs).
+copy_progress() {
+  total=$(du -sk "$1" 2>/dev/null | cut -f1); [ "${total:-0}" -gt 0 ] || total=1
+  cp $3 "$1/." "$2/" &
+  cpid=$!
+  while kill -0 $cpid 2>/dev/null; do
+    d=$(du -sk "$2" 2>/dev/null | cut -f1); [ "${d:-0}" -le "$total" ] || d=$total
+    echo "PROGRESS|${d:-0}|$total"
+    sleep 2
+  done
+  wait $cpid
+}
+
 cmd_add() {
   rel=${1#/}; [ -n "$rel" ] || die "usage: add <relpath under /sdcard>"
   sd=$(sd_root) || die "no SD card mounted under /mnt/media_rw"
@@ -177,7 +191,7 @@ cmd_add_plain() {
 
   if [ -n "$(ls -A "$INT" 2>/dev/null)" ]; then
     log "copying $rel to SD..."
-    cp -r "$INT/." "$SD/" || die "copy failed - nothing deleted"
+    copy_progress "$INT" "$SD" -r || die "copy failed - nothing deleted"
     src=$(tree_sig "$INT"); dst=$(tree_sig "$SD")
     [ "$src" = "$dst" ] || die "verify mismatch (int=$src sd=$dst) - nothing deleted"
     log "verified ($src); clearing internal copy"
@@ -222,7 +236,7 @@ cmd_add_image() {
   if [ -n "$(ls -A "$INT" 2>/dev/null)" ]; then
     log "copying $rel to ext4 image..."
     mkdir -p "$mnt/$pkg"
-    cp -a "$INT/." "$mnt/$pkg/" || die "copy failed - nothing deleted"
+    copy_progress "$INT" "$mnt/$pkg" -a || die "copy failed - nothing deleted"
     src=$(tree_sig "$INT"); dst=$(tree_sig "$mnt/$pkg")
     [ "$src" = "$dst" ] || die "verify mismatch (int=$src img=$dst) - nothing deleted"
     log "verified ($src); clearing internal copy"
@@ -280,7 +294,7 @@ cmd_restore_plain() {
   is_bound "$INT" && umount "$INT"
   if [ -d "$SD" ]; then
     log "copying $rel back to internal storage..."
-    mkdir -p "$INT"; cp -r "$SD/." "$INT/" || die "restore copy failed - SD copy kept"
+    mkdir -p "$INT"; copy_progress "$SD" "$INT" -r || die "restore copy failed - SD copy kept"
     s=$(tree_sig "$SD"); d=$(tree_sig "$INT")
     [ "$s" = "$d" ] || die "restore verify mismatch (sd=$s int=$d) - SD copy kept"
     chown -R media_rw:media_rw "$INT" 2>/dev/null
@@ -305,7 +319,7 @@ cmd_restore_image() {
     if [ -d "$mnt/$pkg" ]; then
       am force-stop "$pkg" 2>/dev/null || true
       log "copying $rel back to internal storage..."
-      mkdir -p "$INT"; cp -a "$mnt/$pkg/." "$INT/" || die "restore copy failed - image kept"
+      mkdir -p "$INT"; copy_progress "$mnt/$pkg" "$INT" -a || die "restore copy failed - image kept"
       s=$(tree_sig "$mnt/$pkg"); d=$(tree_sig "$INT")
       [ "$s" = "$d" ] || die "restore verify mismatch (img=$s int=$d) - image kept"
       restorecon -R "$INT" 2>/dev/null

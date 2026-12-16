@@ -47,6 +47,7 @@ Tested on a Retroid Pocket 6 and maybe work also in AYN
   - Block chosen apps from running in the background, and pre-compile an app so it starts faster.
 
   The sleep saver runs with the helper, so it needs the `entrypoint.sh` tap after each boot.
+- **Progress bar.** Linking, restoring and moving a game show a progress bar with how much has been copied.
 - **Status and recovery.** Every link shows MOUNTED or NOT MOUNTED, with Verify all, Restore and
   Unlink. A boot reminder notification and a guided setup tell you what to tap next.
 
