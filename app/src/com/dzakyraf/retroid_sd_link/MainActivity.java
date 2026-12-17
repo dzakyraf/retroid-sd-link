@@ -1346,6 +1346,7 @@ public class MainActivity extends Activity {
         if (busy) { toast("Another operation is running"); return; }
         busy = true;
         setBusy(true);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // a screen-off must not interrupt a long copy
         consoleCard.setVisibility(View.VISIBLE);
         console.setVisibility(View.VISIBLE);
         runTitle = title;
@@ -1356,6 +1357,7 @@ public class MainActivity extends Activity {
             ui(() -> {
                 busy = false;
                 setBusy(false);
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 consoleTitle.setText("Output - " + title + (r.timedOut ? " (timed out)" : r.code == 0 ? " (done)" : " (failed, exit " + r.code + ")"));
                 showOutput(r.out + (r.timedOut ? "\nNo answer from the helper. If you just split the SD card this is normal: start the helper again. Otherwise check that it is running." : ""));
                 if (after != null) after.run();
